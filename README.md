@@ -35,10 +35,8 @@ LangGraph StateGraph
    | retries remaining ------+
    | valid or retries exhausted
    v
-[Persist] -> Existing SQLAlchemy repository (SQLite or PostgreSQL)
-   |
-   v
-[Export] -> Existing Excel, per-document JSON, and per-category CSV exporters
+[Persist + Export] -> Existing SQLAlchemy repository (SQLite or PostgreSQL)
+                      and Excel, per-document JSON, and per-category CSV exporters
 ```
 
 ## Quickstart
