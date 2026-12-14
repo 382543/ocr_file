@@ -1,0 +1,94 @@
+doc_type: rent_bill
+display_name: Rent / Utility Bill
+description: >
+  Monthly rent receipt, lease invoice, electricity/water/internet utility bill
+  showing landlord or provider, tenant name, property address, billing period,
+  due date, base rent or usage charges, and total payable amount.
+keywords:
+  - rent
+  - rent bill
+  - rent receipt
+  - landlord
+  - tenant
+  - lease
+  - property address
+  - billing period
+  - maintenance
+  - utility
+  - electricity
+  - monthly rent
+target_table: extracted_records
+upsert_key:
+  - bill_number
+  - tenant_name
+  - billing_period
+min_confidence: 0.60
+extraction_instructions: >
+  Extract landlord/provider, tenant, property address, billing period, dates in
+  YYYY-MM-DD, and monetary amounts as floats. Use 3-letter ISO currency codes.
+fields:
+  - name: bill_number
+    field_type: string
+    required: false
+    description: Rent bill or receipt reference number
+    example: RENT-2026-11
+  - name: landlord_name
+    field_type: string
+    required: false
+    description: Name of landlord, property manager, or utility provider
+    example: Skyline Properties
+  - name: tenant_name
+    field_type: string
+    required: true
+    description: Name of tenant or billed resident
+    example: Rahul Verma
+  - name: property_address
+    field_type: string
+    required: false
+    description: Rented property or service address
+    example: Flat 402, Green Park Residency
+  - name: billing_period
+    field_type: string
+    required: false
+    description: Month or date range covered by the bill
+    example: November 2026
+  - name: issue_date
+    field_type: date
+    required: false
+    description: Bill issue date in YYYY-MM-DD format
+    example: "2026-11-01"
+  - name: due_date
+    field_type: date
+    required: false
+    description: Payment due date in YYYY-MM-DD format
+    example: "2026-11-05"
+  - name: currency
+    field_type: string
+    required: true
+    description: 3-letter ISO-4217 currency code
+    example: INR
+    regex: "^[A-Z]{3}$"
+  - name: rent_amount
+    field_type: number
+    required: false
+    description: Base monthly rent amount
+    example: 25000.0
+  - name: utility_charges
+    field_type: number
+    required: false
+    description: Water, electricity, or maintenance charges
+    example: 2500.0
+  - name: total_amount
+    field_type: number
+    required: true
+    description: Total payable rent bill amount
+    example: 27500.0
+validation_rules:
+  - name: non_negative_rent
+    rule_type: non_negative
+    params:
+      fields:
+        - rent_amount
+        - utility_charges
+        - total_amount
+    message: Rent bill amounts cannot be negative

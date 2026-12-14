@@ -1,0 +1,73 @@
+doc_type: resume
+display_name: Resume / CV
+description: >
+  Candidate resume or curriculum vitae containing full name, contact info
+  (email, phone), summary, work experience, education, and technical/professional skills.
+keywords:
+  - resume
+  - curriculum vitae
+  - experience
+  - education
+  - skills
+  - work history
+  - employment
+  - bachelor
+  - master
+  - linkedin
+  - github
+target_table: extracted_records
+upsert_key:
+  - email
+  - full_name
+min_confidence: 0.60
+extraction_instructions: >
+  Extract candidate profile details, contact information, skills list, education,
+  and work experience summary accurately.
+fields:
+  - name: full_name
+    field_type: string
+    required: true
+    description: Candidate full name
+    example: Priya Sharma
+  - name: email
+    field_type: string
+    required: false
+    description: Candidate email address
+    example: priya.sharma@example.com
+  - name: phone
+    field_type: string
+    required: false
+    description: Candidate phone number
+    example: "+91-9876543210"
+  - name: location
+    field_type: string
+    required: false
+    description: City or country of residence
+    example: Bengaluru, India
+  - name: current_role
+    field_type: string
+    required: false
+    description: Most recent or target job title
+    example: Senior Python Engineer
+  - name: total_experience_years
+    field_type: number
+    required: false
+    description: Approximate total years of professional experience
+    example: 5.0
+  - name: skills
+    field_type: list
+    required: false
+    description: List of key technical or professional skills
+    example:
+      - Python
+      - FastAPI
+      - SQL
+  - name: education
+    field_type: list
+    required: false
+    description: Degrees, institutions, and graduation years
+  - name: summary
+    field_type: string
+    required: false
+    description: Concise 1-2 sentence profile summary
+validation_rules: []

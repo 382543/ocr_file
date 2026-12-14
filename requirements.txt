@@ -1,0 +1,25 @@
+fastapi>=0.115.0
+uvicorn>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+SQLAlchemy>=2.0.35
+PyYAML>=6.0.2
+pillow>=10.4.0
+opencv-python>=4.10.0
+openpyxl>=3.1.5
+pypdf>=5.0.0
+httpx>=0.27.0
+python-dotenv>=1.0.1
+python-multipart>=0.0.12
+rich>=13.9.0
+click>=8.1.7
+
+# Optional LLM / Vision LM SDKs
+google-generativeai>=0.8.0
+openai>=1.50.0
+
+# Optional dedicated OCR engines (uncomment as needed)
+# pytesseract>=0.3.13
+# rapidocr-onnxruntime>=1.3.0
+# paddleocr>=2.9.0
+# psycopg[binary]>=3.2.0

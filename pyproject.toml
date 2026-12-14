@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doc-digitize-agent"
+version = "0.1.0"
+description = "Agentic document digitization workflow engine using OCR, Vision LMs, validation, and SQLAlchemy"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.0",
+    "SQLAlchemy>=2.0.35",
+    "PyYAML>=6.0.2",
+    "pillow>=10.4.0",
+    "opencv-python>=4.10.0",
+    "openpyxl>=3.1.5",
+    "pypdf>=5.0.0",
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.1",
+    "python-multipart>=0.0.12",
+    "rich>=13.9.0",
+    "click>=8.1.7",
+]
+
+[project.optional-dependencies]
+gemini = ["google-generativeai>=0.8.0"]
+openai = ["openai>=1.50.0"]
+tesseract = ["pytesseract>=0.3.13"]
+paddle = ["paddleocr>=2.9.0", "paddlepaddle>=2.6.0"]
+rapidocr = ["rapidocr-onnxruntime>=1.3.0"]
+postgres = ["psycopg[binary]>=3.2.0"]
+dev = ["pytest>=8.3.0"]
+
+[project.scripts]
+doc-agent = "src.cli:cli"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]

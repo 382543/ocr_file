@@ -1,0 +1,73 @@
+doc_type: identity_document
+display_name: Identity Document
+description: >
+  Government-issued identification document such as passport, driver's license,
+  or national ID card containing full name, document number, date of birth,
+  issuing country, issue date, and expiry date.
+keywords:
+  - passport
+  - driver license
+  - driving licence
+  - identity card
+  - national id
+  - date of birth
+  - dob
+  - expiry date
+  - nationality
+target_table: identity_documents
+upsert_key:
+  - id_number
+  - id_type
+min_confidence: 0.75
+extraction_instructions: >
+  Extract identity document details accurately. Normalize dates to YYYY-MM-DD.
+  Do not alter the document number format.
+fields:
+  - name: id_type
+    field_type: string
+    required: true
+    description: Type of ID (passport, driver_license, national_id)
+    example: driver_license
+  - name: id_number
+    field_type: string
+    required: true
+    description: Official document number
+    example: DL-9948271
+  - name: full_name
+    field_type: string
+    required: true
+    description: Holder's full legal name
+    example: Jordan Taylor
+  - name: date_of_birth
+    field_type: date
+    required: true
+    description: Date of birth in YYYY-MM-DD format
+    example: "1992-05-14"
+  - name: issuing_country
+    field_type: string
+    required: false
+    description: Issuing country or authority
+    example: US
+  - name: issue_date
+    field_type: date
+    required: false
+    description: Issue date in YYYY-MM-DD format
+    example: "2022-01-10"
+  - name: expiry_date
+    field_type: date
+    required: false
+    description: Expiration date in YYYY-MM-DD format
+    example: "2030-01-10"
+validation_rules:
+  - name: dob_before_expiry
+    rule_type: date_lte
+    params:
+      earlier: date_of_birth
+      later: expiry_date
+    message: date_of_birth must be before expiry_date
+  - name: issue_before_expiry
+    rule_type: date_lte
+    params:
+      earlier: issue_date
+      later: expiry_date
+    message: issue_date must be on or before expiry_date

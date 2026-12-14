@@ -1,0 +1,105 @@
+doc_type: invoice
+display_name: Commercial Invoice
+description: >
+  Vendor or supplier commercial invoice requesting payment for goods or services,
+  typically containing invoice number, vendor details, issue/due dates, line items,
+  subtotal, tax, and total amount.
+keywords:
+  - invoice
+  - invoice number
+  - inv #
+  - bill to
+  - due date
+  - subtotal
+  - total due
+  - balance due
+  - tax
+target_table: invoices
+upsert_key:
+  - invoice_number
+  - vendor_name
+min_confidence: 0.70
+extraction_instructions: >
+  Extract exact invoice header fields and line items. Normalize all dates to
+  YYYY-MM-DD and monetary amounts to floats without currency symbols. Use ISO-4217
+  three-letter currency codes (e.g., USD, EUR, INR, GBP).
+fields:
+  - name: invoice_number
+    field_type: string
+    required: true
+    description: Unique invoice identifier
+    example: INV-2026-0042
+  - name: vendor_name
+    field_type: string
+    required: true
+    description: Name of the issuing vendor or supplier
+    example: Acme Cloud Services Inc.
+  - name: customer_name
+    field_type: string
+    required: false
+    description: Name of the billed customer or organization
+    example: Northwind Traders
+  - name: issue_date
+    field_type: date
+    required: true
+    description: Invoice issue date in YYYY-MM-DD format
+    example: "2026-10-15"
+  - name: due_date
+    field_type: date
+    required: false
+    description: Payment due date in YYYY-MM-DD format
+    example: "2026-11-14"
+  - name: currency
+    field_type: string
+    required: true
+    description: 3-letter ISO-4217 currency code
+    example: USD
+    regex: "^[A-Z]{3}$"
+  - name: subtotal
+    field_type: number
+    required: false
+    description: Pre-tax subtotal amount
+    example: 1000.00
+  - name: tax_amount
+    field_type: number
+    required: false
+    description: Total tax/VAT/GST amount
+    example: 100.00
+  - name: total_amount
+    field_type: number
+    required: true
+    description: Final grand total amount due
+    example: 1100.00
+  - name: line_items
+    field_type: list
+    required: false
+    description: List of billed items with description, quantity, unit_price, amount
+    example:
+      - description: Cloud Compute Hosting
+        quantity: 2
+        unit_price: 500.0
+        amount: 1000.0
+validation_rules:
+  - name: invoice_totals_balance
+    rule_type: sum_equals
+    params:
+      parts:
+        - subtotal
+        - tax_amount
+      total: total_amount
+      tolerance: 0.05
+    message: subtotal + tax_amount must equal total_amount within 0.05
+  - name: due_date_after_issue
+    rule_type: date_lte
+    params:
+      earlier: issue_date
+      later: due_date
+    message: issue_date must be on or before due_date
+  - name: non_negative_total
+    rule_type: non_negative
+    params:
+      fields:
+        - subtotal
+        - tax_amount
+        - total_amount
+    message: Monetary amounts must not be negative
