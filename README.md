@@ -4,27 +4,41 @@ An end-to-end Python pipeline that classifies documents, runs OCR + Vision LM ex
 
 ## Architecture
 
+The compiled LangGraph `StateGraph` orchestrates each document run from
+preprocessing through OCR, classification, extraction and validation (including
+bounded retries), then persistence and export. It coordinates the existing
+implementations rather than replacing them: configured OCR engines and LLM
+providers perform recognition and extraction, the existing validator applies
+schema and cross-field rules, and the existing SQLAlchemy repository and
+exporters handle persistence and output. No database schema change or
+LangGraph checkpoint/chat-history persistence is introduced.
+
 ```text
 Document (Image / PDF / DOCX / XLSX / CSV / Text)
-   │
-   ▼
-[1. Preprocess] ──► EXIF transpose, upscaling, PDF/DOCX/XLSX text extraction, SHA-256 hash
-   │
-   ▼
-[2. OCR Layer] ───► Digital text ─► PaddleOCR / RapidOCR / Tesseract ─► Vision LM OCR fallback
-   │
-   ▼
-[3. Classifier] ──► Matches YAML workflow (`invoice`, `receipt`, `rent_bill`, `resume`, `identity_document`, ...)
-   │                Unmatched documents automatically fall back to `general_document` extraction
-   ▼
-[4. Extractor + Validator Loop]
-   │                Multimodal OCR + Vision LM extraction
-   │                Schema + cross-field rule validation (retries with error feedback)
-   ▼
-[5. DB + File Exports]
-                    SQLite (default) or PostgreSQL via SQLAlchemy 2.0
-                    Auto-updates Excel (`data/exports/digitized_documents.xlsx`)
-                    + per-document JSON & per-category CSV (`data/exports/files/`)
+   |
+   v
+LangGraph StateGraph
+   |
+   v
+[Preprocess] -> EXIF transpose, upscaling, text extraction, SHA-256 hash
+   |
+   v
+[OCR] -> Existing OCR engines / configured Vision LM fallback
+   |
+   v
+[Classify] -> YAML workflow; unmatched documents use general_document
+   |          when configured, otherwise route to review
+   v
+[Extract + Validate] -> Existing LLM provider + schema/cross-field validator
+   |                         ^
+   | validation errors and   | bounded retries with error feedback
+   | retries remaining ------+
+   | valid or retries exhausted
+   v
+[Persist] -> Existing SQLAlchemy repository (SQLite or PostgreSQL)
+   |
+   v
+[Export] -> Existing Excel, per-document JSON, and per-category CSV exporters
 ```
 
 ## Quickstart
