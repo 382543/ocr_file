@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -214,6 +215,39 @@ class PipelineEndToEndTests(unittest.TestCase):
             ctx.close()
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
+    def test_orchestrator_uses_full_document_state_graph(self) -> None:
+        ctx = build_pipeline(self.settings, llm=HeuristicFallbackLLM())
+        self._contexts.append(ctx)
+
+        nodes = set(ctx.orchestrator.graph.get_graph().nodes)
+        self.assertTrue(
+            {"preprocess", "ocr", "classify", "extract_validate", "persist"} <= nodes
+        )
+
+    def test_unmatched_classification_without_fallback_is_persisted_for_review(self) -> None:
+        settings = self.settings.model_copy(update={"allow_general_fallback": False})
+        text = "CITY DIAGNOSTICS LAB REPORT\nTest Date: 2026-12-05\n"
+        ctx = build_pipeline(
+            settings,
+            llm=StubVisionLLM(),
+            ocr_engine=StubOCREngine({"unknown.png": text}),
+        )
+        self._contexts.append(ctx)
+
+        with mock.patch.object(
+            ctx.repository, "save_run", wraps=ctx.repository.save_run
+        ) as save_run:
+            result = ctx.orchestrator.process_file(
+                file_bytes=_make_sample_png(text.splitlines()),
+                file_name="unknown.png",
+            )
+
+        self.assertEqual(result.status, DigitizationStatus.NEEDS_REVIEW)
+        self.assertEqual(result.classification.doc_type, "unknown")
+        self.assertIsNone(result.extraction)
+        self.assertIsNotNone(result.document_id)
+        save_run.assert_called_once()
+
     def test_invoice_pipeline_with_self_correction_and_idempotent_upsert(self) -> None:
         invoice_text = (
             "INVOICE\n"
@@ -262,6 +296,7 @@ class PipelineEndToEndTests(unittest.TestCase):
 
         res = ctx.orchestrator.process_file(file_bytes=png, file_name="receipt.png")
         self.assertEqual(res.status, DigitizationStatus.NEEDS_REVIEW)
+        self.assertEqual(llm.extract_calls, 1 + self.settings.max_extraction_retries)
         self.assertEqual(len(ctx.repository.list_domain_records("receipt")), 0)
 
         wf = ctx.registry.get("receipt")
