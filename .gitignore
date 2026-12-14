@@ -23,6 +23,7 @@ build/
 .vscode/
 .idea/
 docs/superpowers/
+.worktrees/
 
 Thumbs.db
 .DS_Store
