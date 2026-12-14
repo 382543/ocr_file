@@ -1,0 +1,129 @@
+# Agentic Document Digitization Pipeline
+
+An end-to-end Python pipeline that classifies documents, runs OCR + Vision LM extraction, validates extracted data with an agentic self-correction loop, routes low-confidence items for human review, and performs idempotent database upserts via SQLAlchemy.
+
+## Architecture
+
+```text
+Document (Image / PDF / DOCX / XLSX / CSV / Text)
+   │
+   ▼
+[1. Preprocess] ──► EXIF transpose, upscaling, PDF/DOCX/XLSX text extraction, SHA-256 hash
+   │
+   ▼
+[2. OCR Layer] ───► Digital text ─► PaddleOCR / RapidOCR / Tesseract ─► Vision LM OCR fallback
+   │
+   ▼
+[3. Classifier] ──► Matches YAML workflow (`invoice`, `receipt`, `rent_bill`, `resume`, `identity_document`, ...)
+   │                Unmatched documents automatically fall back to `general_document` extraction
+   ▼
+[4. Extractor + Validator Loop]
+   │                Multimodal OCR + Vision LM extraction
+   │                Schema + cross-field rule validation (retries with error feedback)
+   ▼
+[5. DB + File Exports]
+                    SQLite (default) or PostgreSQL via SQLAlchemy 2.0
+                    Auto-updates Excel (`data/exports/digitized_documents.xlsx`)
+                    + per-document JSON & per-category CSV (`data/exports/files/`)
+```
+
+## Quickstart
+
+1. **Copy environment template**:
+   ```bash
+   cp .env.example .env
+   ```
+   Configure your Vision LM provider (`GEMINI_API_KEY`, `OPENAI_API_KEY`, or local `OLLAMA_BASE_URL` / `OLLAMA_MODEL`), and optionally install a dedicated OCR engine (`rapidocr-onnxruntime`, `paddleocr`, or `pytesseract` + Tesseract binary). Without any external API keys, the pipeline falls back to `HeuristicFallbackLLM` for offline dry runs.
+
+2. **List available workflows**:
+   ```bash
+   python -m src.cli workflows list
+   ```
+
+3. **Create a new workflow dynamically**:
+   ```bash
+   python -m src.cli workflows create --name purchase_order --description "Buyer purchase orders"
+   ```
+
+4. **Digitize a file or folder**:
+   ```bash
+   python -m src.cli digitize ./path/to/document.png
+   ```
+
+5. **Inspect database records**:
+   ```bash
+   python -m src.cli db list --type invoice
+   ```
+
+6. **Export / sync all records to Excel (`.xlsx`)**:
+   ```bash
+   python -m src.cli export
+   ```
+
+7. **Store & Ask Questions About Any Excel File (Second AI: Excel Feedback AI)**:
+   ```powershell
+   # Store any custom .xlsx or .csv file (optional; digitized_documents.xlsx is loaded automatically)
+   python -m src.cli store-excel path\to\your.xlsx
+
+   # Ask any question (career path, bill feedback, spending breakdown, summaries)
+   python -m src.cli ask "Give career path feedback based on the resume in my Excel file"
+   python -m src.cli ask "Analyze my rent bills and give spending feedback"
+
+   # Start an interactive chat session in the terminal
+   python -m src.cli chat
+   ```
+
+8. **Start the FastAPI server + Web Chat UI**:
+   ```bash
+   python -m src.cli serve
+   ```
+   - Web UI for uploading documents/Excel files & chatting with Excel AI: `http://127.0.0.1:8000/excel-ai`
+   - Interactive API docs: `http://127.0.0.1:8000/docs`
+
+## React Frontend
+
+The React JavaScript frontend provides document upload, stored-document history
+and details, and Excel export through the existing FastAPI APIs. It does not write
+to the database or create workbook data itself. The embedded `/excel-ai` page
+remains available separately; its Q&A currently reads workbook data rather than
+querying SQLAlchemy records.
+
+Start the backend from the project root in one PowerShell terminal:
+
+```powershell
+python -m src.cli serve
+```
+
+In a second PowerShell terminal, from the project root:
+
+```powershell
+Set-Location frontend
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite (normally `http://localhost:5173`). The Vite
+development server proxies API requests to FastAPI on port 8000. To check the
+frontend, run `npm test` and `npm run build` from `frontend/`.
+
+## API Endpoints
+
+- `GET /health` — Active LLM, Vision support, workflow count, DB status
+- `GET /workflows` / `POST /workflows` — List or register YAML workflows
+- `POST /workflows/generate` — Generate a new workflow via `WorkflowBuilderAgent`
+- `POST /documents/digitize` — Upload and digitize a single document
+- `POST /documents/batch` — Upload and digitize multiple documents
+- `GET /documents` / `GET /documents/{id}` — Inspect stored documents and audit trails
+- `POST /documents/{id}/approve` — Human-in-the-loop approval and DB upsert for `needs_review` items
+- `GET /records/{doc_type}` — Query structured records from domain tables
+- `GET /export/excel` / `POST /export/sync` — Download or rebuild the Excel workbook (`digitized_documents.xlsx`)
+- `GET /excel-ai` — Web UI to upload documents/Excel files and chat with the Excel Feedback AI
+- `GET /excel-ai/files` / `POST /excel-ai/upload` — List or store Excel/CSV files for Q&A
+- `POST /excel-ai/ask` — Ask any question (career path, bill feedback, insights) against a stored workbook
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+"# ocr_file" 
