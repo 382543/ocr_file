@@ -68,12 +68,28 @@ boundaries rather than replacing the orchestration or API.
   Missing credentials, connection failures, and database write errors must
   remain visible; do not silently fall back to another database.
 
+### Saved-record viewing
+
+- Each successfully validated upload is written automatically through the
+  configured database backend; the user does not need to click a SQL command to
+  save it.
+- The document history provides an action on each saved document/table entry.
+  Selecting it fetches that document's persisted details and displays the
+  extracted fields, status, and database table/record reference.
+- This action reads the existing saved result; it does not rerun OCR or
+  extraction. The browser does not execute user-supplied SQL. Database access
+  remains behind the existing API and parameterized SQLAlchemy operations.
+- `needs_review` documents remain inspectable in the document store, but their
+  domain-table record is not inserted or replaced until explicit approval.
+
 ## Compatibility and scope
 
 - Preserve the `DigitizationOrchestrator.process_file` API, FastAPI response
-  shapes, workflow schemas, document statuses, audit behavior, and export paths.
+  shapes (adding no required fields), workflow schemas, document statuses, audit
+  behavior, and export paths.
 - Preserve current SQLite and PostgreSQL behavior.
-- Do not change the frontend, Excel AI, classification semantics, or introduce
+- Make only the focused frontend change needed to view saved document/database
+  record details. Do not change Excel AI, classification semantics, or introduce
   MongoDB.
 - Add only the dependencies required for PDF rendering and MySQL connections.
 
@@ -82,6 +98,9 @@ boundaries rather than replacing the orchestration or API.
 - Add focused tests for image preprocessing and multi-page scanned-PDF rendering.
 - Add duplicate tests covering same-hash idempotency, different-file natural-key
   conflicts, no automatic overwrite, and explicit approval.
+- Test that selecting a history entry requests its stored document details and
+  displays extraction/status/database-record reference without invoking upload
+  or digitization.
 - Exercise the existing repository contract on SQLite and verify MySQL URL and
   engine construction. Run live MySQL/PostgreSQL integration checks only when a
   local test database URL is available; never require credentials in the test
