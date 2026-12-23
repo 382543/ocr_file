@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Literal
+
+
+class DocumentConversionError(ValueError):
+    """Raised when a local document conversion cannot be completed."""
+
+
+def _validated_suffix(suffix: str, *, name: str) -> str:
+    if not re.fullmatch(r"\.[A-Za-z0-9]+", suffix):
+        raise DocumentConversionError(
+            f"Invalid {name} {suffix!r}; expected a dot followed by an extension."
+        )
+    return suffix
+
+
+def convert_document_bytes(
+    raw_bytes: bytes,
+    *,
+    source_suffix: str,
+    output_suffix: str,
+    converter: Literal["libreoffice", "calibre"],
+    timeout_seconds: int = 120,
+) -> bytes:
+    source_suffix = _validated_suffix(source_suffix, name="source suffix")
+    output_suffix = _validated_suffix(output_suffix, name="output suffix")
+
+    if converter == "libreoffice":
+        executable_name = "soffice"
+        application = "LibreOffice"
+    elif converter == "calibre":
+        executable_name = "ebook-convert"
+        application = "Calibre"
+    else:
+        raise DocumentConversionError(f"Unsupported document converter: {converter!r}")
+
+    executable = shutil.which(executable_name)
+    if executable is None:
+        raise DocumentConversionError(
+            f"{application} is required to convert {source_suffix} documents "
+            f"({executable_name} was not found)."
+        )
+
+    try:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / f"input{source_suffix}"
+            output_path = Path(temporary_directory) / f"input{output_suffix}"
+            input_path.write_bytes(raw_bytes)
+
+            if converter == "libreoffice":
+                arguments = [
+                    executable,
+                    "--headless",
+                    "--convert-to",
+                    output_suffix[1:],
+                    "--outdir",
+                    temporary_directory,
+                    str(input_path),
+                ]
+            else:
+                arguments = [executable, str(input_path), str(output_path)]
+
+            try:
+                result = subprocess.run(
+                    arguments,
+                    shell=False,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_seconds,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise DocumentConversionError(
+                    f"{application} conversion of {source_suffix} timed out "
+                    f"after {timeout_seconds} seconds."
+                ) from error
+
+            if result.returncode != 0:
+                details = (result.stderr or result.stdout or "").strip()
+                message = (
+                    f"{application} failed to convert {source_suffix} "
+                    f"(exit status {result.returncode})"
+                )
+                if details:
+                    message = f"{message}: {details}"
+                raise DocumentConversionError(message)
+
+            if not output_path.is_file():
+                raise DocumentConversionError(
+                    f"{application} did not create the expected {output_suffix} output "
+                    f"for {source_suffix}."
+                )
+
+            converted_bytes = output_path.read_bytes()
+            if not converted_bytes:
+                raise DocumentConversionError(
+                    f"{application} created an empty {output_suffix} output "
+                    f"for {source_suffix}."
+                )
+
+            return converted_bytes
+    except OSError as error:
+        raise DocumentConversionError(
+            f"{application} could not convert {source_suffix}: {error}"
+        ) from error
