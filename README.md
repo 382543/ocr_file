@@ -20,7 +20,8 @@ Document (Image / PDF / DOCX / XLSX / CSV / Text)
 LangGraph StateGraph
    |
    v
-[Preprocess] -> EXIF transpose, upscaling, text extraction, SHA-256 hash
+[Preprocess] -> EXIF orientation, denoising, upscaling, PDF page rendering,
+                embedded-text extraction, SHA-256 hash
    |
    v
 [OCR] -> Existing OCR engines / configured Vision LM fallback
@@ -92,13 +93,27 @@ LangGraph StateGraph
    - Web UI for uploading documents/Excel files & chatting with Excel AI: `http://127.0.0.1:8000/excel-ai`
    - Interactive API docs: `http://127.0.0.1:8000/docs`
 
+## Database Setup
+
+SQLite is the default. To use MySQL, first create the database, copy
+`.env.example` to the ignored local `.env`, then set `DATABASE_URL` to a
+`mysql+pymysql://user:password@host:3306/database_name` URL. Keep the actual
+credentials only in `.env` or the process environment; do not commit them.
+Percent-encode special characters in URL credentials. On startup the application
+creates its tables in the selected database. PostgreSQL URLs using
+`postgresql+psycopg://` remain supported.
+
 ## React Frontend
 
 The React JavaScript frontend provides document upload, stored-document history
-and details, and Excel export through the existing FastAPI APIs. It does not write
-to the database or create workbook data itself. The embedded `/excel-ai` page
-remains available separately; its Q&A currently reads workbook data rather than
-querying SQLAlchemy records.
+and details, and Excel export through the existing FastAPI APIs. Successful
+uploads are persisted by the backend automatically. Click a file name or its
+SQL table/record reference in the history to view the saved extraction, status,
+and database reference; this reads the saved result and does not reprocess the
+file. Documents marked `needs_review` do not overwrite domain records until
+approved. The frontend does not execute SQL or write to the database directly.
+The embedded `/excel-ai` page remains available separately; its Q&A currently
+reads workbook data rather than querying SQLAlchemy records.
 
 Start the backend from the project root in one PowerShell terminal:
 

@@ -35,11 +35,29 @@ test("history and details use existing API routes", async (t) => {
   const urls = [];
   globalThis.fetch = async (url) => {
     urls.push(url);
-    return jsonResponse(url.endsWith("/42") ? { id: 42 } : [{ id: 42 }]);
+    return jsonResponse(
+      url.endsWith("/42")
+        ? {
+            id: 42,
+            file_name: "invoice.pdf",
+            status: "completed",
+            db_table: "invoices",
+            db_record_id: "7",
+            extracted_json: { invoice_number: "INV-7", total_amount: 125 },
+          }
+        : [{ id: 42 }],
+    );
   };
 
   assert.deepEqual(await listDocuments(), [{ id: 42 }]);
-  assert.deepEqual(await getDocument(42), { id: 42 });
+  assert.deepEqual(await getDocument(42), {
+    id: 42,
+    file_name: "invoice.pdf",
+    status: "completed",
+    db_table: "invoices",
+    db_record_id: "7",
+    extracted_json: { invoice_number: "INV-7", total_amount: 125 },
+  });
   assert.deepEqual(urls, ["/api/documents?limit=100", "/api/documents/42"]);
 });
 

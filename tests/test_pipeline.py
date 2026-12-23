@@ -15,8 +15,10 @@ from typing import Any
 
 import openpyxl
 from PIL import Image, ImageDraw
+from sqlalchemy.exc import IntegrityError
 
 from src.config import Settings
+from src.db.repository import _is_unique_violation
 from src.llm.base import BaseVisionLLM
 from src.llm.providers import HeuristicFallbackLLM
 from src.models import DigitizationStatus, OCRResult, OCRTextBlock
@@ -280,6 +282,129 @@ class PipelineEndToEndTests(unittest.TestCase):
         res_again = ctx.orchestrator.process_file(file_bytes=png, file_name="invoice_101.png")
         self.assertEqual(res_again.document_id, res.document_id)
         self.assertEqual(len(ctx.repository.list_domain_records("invoice")), 1)
+
+    def test_duplicate_business_key_requires_approval(self) -> None:
+        invoice_text = (
+            "INVOICE\n"
+            "Vendor: Acme Cloud Services\n"
+            "Invoice Number: INV-2026-101\n"
+            "Issue Date: 2026-10-01\n"
+            "Due Date: 2026-10-31\n"
+            "Subtotal: $1000.00\n"
+            "Tax: $100.00\n"
+            "Total Due: $1100.00\n"
+        )
+        first_png = _make_sample_png(["INVOICE", "Source A"])
+        second_png = _make_sample_png(["INVOICE", "Source B"])
+        ctx = build_pipeline(
+            self.settings,
+            llm=StubVisionLLM(),
+            ocr_engine=StubOCREngine(
+                {"first.png": invoice_text, "second.png": invoice_text}
+            ),
+        )
+        self._contexts.append(ctx)
+
+        first = ctx.orchestrator.process_file(
+            file_bytes=first_png, file_name="first.png"
+        )
+        second = ctx.orchestrator.process_file(
+            file_bytes=second_png, file_name="second.png"
+        )
+
+        self.assertEqual(first.status, DigitizationStatus.COMPLETED)
+        self.assertEqual(second.status, DigitizationStatus.NEEDS_REVIEW)
+        if second.validation is None:
+            self.fail("Duplicate review must retain validation details.")
+        self.assertFalse(second.validation.is_valid)
+        self.assertTrue(
+            any(issue.field == "__duplicate__" for issue in second.validation.issues)
+        )
+        self.assertTrue(
+            any(step.stage == "duplicate_check" for step in second.audit_trail)
+        )
+
+        records = ctx.repository.list_domain_records("invoice")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["document_id"], first.document_id)
+        self.assertEqual(records[0]["total_amount"], 1100.0)
+
+        workflow = ctx.registry.get("invoice")
+        if workflow is None:
+            self.fail("Invoice workflow should be registered.")
+        second_id = second.document_id
+        if second_id is None:
+            self.fail("The duplicate document should have been persisted.")
+        approved = ctx.repository.approve_and_upsert(
+            second_id,
+            workflow,
+            overrides={"customer_name": "Reviewed Customer"},
+        )
+        self.assertEqual(approved["status"], "completed")
+        self.assertFalse(
+            any(
+                issue["field"] == "__duplicate__"
+                for issue in approved["validation_issues"]
+            )
+        )
+        self.assertIsNone(approved["error_message"])
+        updated = ctx.repository.list_domain_records("invoice")
+        self.assertEqual(updated[0]["document_id"], second_id)
+        self.assertEqual(updated[0]["customer_name"], "Reviewed Customer")
+
+    def test_upsert_race_duplicate_requires_review_instead_of_overwrite(self) -> None:
+        invoice_text = (
+            "INVOICE\n"
+            "Vendor: Acme Cloud Services\n"
+            "Invoice Number: INV-2026-101\n"
+            "Issue Date: 2026-10-01\n"
+            "Due Date: 2026-10-31\n"
+            "Subtotal: $1000.00\n"
+            "Tax: $100.00\n"
+            "Total Due: $1100.00\n"
+        )
+        ctx = build_pipeline(
+            self.settings,
+            llm=StubVisionLLM(),
+            ocr_engine=StubOCREngine(
+                {"first.png": invoice_text, "racing.png": invoice_text}
+            ),
+        )
+        self._contexts.append(ctx)
+
+        first = ctx.orchestrator.process_file(
+            file_bytes=_make_sample_png(["INVOICE", "Source A"]),
+            file_name="first.png",
+        )
+        with mock.patch.object(ctx.repository, "_find_domain_record", return_value=None):
+            racing = ctx.orchestrator.process_file(
+                file_bytes=_make_sample_png(["INVOICE", "Source B"]),
+                file_name="racing.png",
+            )
+
+        self.assertEqual(racing.status, DigitizationStatus.NEEDS_REVIEW)
+        records = ctx.repository.list_domain_records("invoice")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["document_id"], first.document_id)
+
+    def test_unique_violation_classifier_is_dialect_specific(self) -> None:
+        sqlite_error = IntegrityError(
+            "insert", {}, Exception("UNIQUE constraint failed: invoices.invoice_number")
+        )
+        mysql_original = Exception("Duplicate entry")
+        mysql_original.args = (1062, "Duplicate entry")
+        mysql_error = IntegrityError("insert", {}, mysql_original)
+        postgres_original = Exception("duplicate key")
+        postgres_original.sqlstate = "23505"
+        postgres_error = IntegrityError("insert", {}, postgres_original)
+        other_error = IntegrityError(
+            "insert", {}, Exception("NOT NULL constraint failed")
+        )
+
+        self.assertTrue(_is_unique_violation(sqlite_error, "sqlite"))
+        self.assertTrue(_is_unique_violation(mysql_error, "mysql"))
+        self.assertTrue(_is_unique_violation(postgres_error, "postgresql"))
+        self.assertFalse(_is_unique_violation(other_error, "sqlite"))
 
     def test_low_confidence_routes_to_hitl_review_and_approve(self) -> None:
         receipt_text = (

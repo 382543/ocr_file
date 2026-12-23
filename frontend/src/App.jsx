@@ -179,6 +179,12 @@ function App() {
             {selectedDocument.file_name} - {selectedDocument.doc_type} /{" "}
             {selectedDocument.status}
           </p>
+          {selectedDocument.db_table && (
+            <p>
+              <strong>SQL record:</strong> {selectedDocument.db_table} #
+              {selectedDocument.db_record_id}
+            </p>
+          )}
           <p>
             Classification confidence:{" "}
             {selectedDocument.classification_confidence ?? "Not available"}
@@ -221,15 +227,43 @@ function App() {
                   <th>File</th>
                   <th>Type</th>
                   <th>Status</th>
+                  <th>SQL record</th>
                   <th>Details</th>
                 </tr>
               </thead>
               <tbody>
                 {documents.map((doc) => (
                   <tr key={doc.id}>
-                    <td>{doc.file_name}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        aria-pressed={selectedId === doc.id}
+                        onClick={() => void handleSelectDocument(doc.id)}
+                      >
+                        {doc.file_name}
+                      </button>
+                    </td>
                     <td>{doc.doc_type}</td>
                     <td>{doc.status}</td>
+                    <td>
+                      {doc.db_table ? (
+                        <button
+                          type="button"
+                          className="text-button"
+                          aria-pressed={selectedId === doc.id}
+                          onClick={() => void handleSelectDocument(doc.id)}
+                        >
+                          {doc.db_table} #{doc.db_record_id}
+                        </button>
+                      ) : (
+                        <span>
+                          {doc.status === "needs_review"
+                            ? "Not written - needs review"
+                            : "No domain record"}
+                        </span>
+                      )}
+                    </td>
                     <td>
                       <button
                         type="button"

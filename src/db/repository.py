@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.db.orm import (
@@ -15,7 +16,17 @@ from src.db.orm import (
     InvoiceRecord,
     ReceiptRecord,
 )
-from src.models import AuditStep, DigitizationResult, DigitizationStatus, WorkflowDefinition
+from src.models import (
+    AuditStep,
+    DigitizationResult,
+    DigitizationStatus,
+    ValidationIssue,
+    WorkflowDefinition,
+)
+
+
+class DuplicateNaturalKeyError(Exception):
+    """Raised when an automated upsert finds another document with the same key."""
 
 
 def _to_float(val: Any) -> float | None:
@@ -25,6 +36,39 @@ def _to_float(val: Any) -> float | None:
         return float(val)
     except (TypeError, ValueError):
         return None
+
+
+def _is_unique_violation(exc: IntegrityError, dialect_name: str) -> bool:
+    original = exc.orig
+    if dialect_name == "mysql":
+        args = getattr(original, "args", ())
+        return bool(args) and args[0] == 1062
+    if dialect_name == "postgresql":
+        return (
+            getattr(original, "sqlstate", None)
+            or getattr(original, "pgcode", None)
+        ) == "23505"
+    if dialect_name == "sqlite":
+        return "UNIQUE constraint failed" in str(original)
+    return False
+
+
+def _mark_duplicate_review(result: DigitizationResult, doc_type: str) -> None:
+    if result.validation is None:
+        raise RuntimeError("A duplicate can only be flagged after validation.")
+    message = (
+        f"A {doc_type} record with the same natural key "
+        "already exists; review before replacing it."
+    )
+    result.status = DigitizationStatus.NEEDS_REVIEW
+    result.error_message = message
+    result.validation.is_valid = False
+    result.validation.issues.append(
+        ValidationIssue(field="__duplicate__", message=message, severity="error")
+    )
+    result.audit_trail.append(
+        AuditStep(stage="duplicate_check", status="warning", detail=message)
+    )
 
 
 class DigitizationRepository:
@@ -47,6 +91,20 @@ class DigitizationRepository:
             if doc_row is None:
                 doc_row = DocumentRecord(file_hash=result.file_hash, file_name=result.file_name, doc_type=result.classification.doc_type, status=result.status.value)
                 session.add(doc_row)
+
+            session.flush()
+
+            if (
+                result.status == DigitizationStatus.COMPLETED
+                and workflow is not None
+                and result.extraction is not None
+                and result.validation is not None
+            ):
+                duplicate = self._find_domain_record(
+                    session, workflow, result.extraction.data, result.file_hash
+                )
+                if duplicate is not None and duplicate.document_id != doc_row.id:
+                    _mark_duplicate_review(result, workflow.doc_type)
 
             doc_row.file_name = result.file_name
             doc_row.doc_type = result.classification.doc_type
@@ -72,13 +130,39 @@ class DigitizationRepository:
                 and workflow is not None
                 and result.extraction is not None
             ):
-                table_name, record_id = self._upsert_domain(
-                    session, workflow, doc_row.id, result.extraction.data, result.file_hash
-                )
-                doc_row.db_table = table_name
-                doc_row.db_record_id = record_id
-                result.db_table = table_name
-                result.db_record_id = record_id
+                try:
+                    with session.begin_nested():
+                        table_name, record_id = self._upsert_domain(
+                            session,
+                            workflow,
+                            doc_row.id,
+                            result.extraction.data,
+                            result.file_hash,
+                            reject_existing=True,
+                        )
+                except DuplicateNaturalKeyError:
+                    _mark_duplicate_review(result, workflow.doc_type)
+                    doc_row.status = result.status.value
+                    doc_row.validation_issues_json = [
+                        issue.model_dump(mode="json")
+                        for issue in result.validation.issues
+                    ] if result.validation else None
+                    doc_row.error_message = result.error_message
+                except IntegrityError as exc:
+                    if not _is_unique_violation(exc, session.get_bind().dialect.name):
+                        raise
+                    _mark_duplicate_review(result, workflow.doc_type)
+                    doc_row.status = result.status.value
+                    doc_row.validation_issues_json = [
+                        issue.model_dump(mode="json")
+                        for issue in result.validation.issues
+                    ] if result.validation else None
+                    doc_row.error_message = result.error_message
+                else:
+                    doc_row.db_table = table_name
+                    doc_row.db_record_id = record_id
+                    result.db_table = table_name
+                    result.db_record_id = record_id
 
             result.audit_trail.append(
                 AuditStep(
@@ -95,6 +179,56 @@ class DigitizationRepository:
             session.commit()
             result.document_id = doc_row.id
             return result
+
+    def _find_domain_record(
+        self,
+        session: Session,
+        workflow: WorkflowDefinition,
+        data: dict[str, Any],
+        file_hash: str,
+    ) -> Any | None:
+        if workflow.target_table == "invoices":
+            invoice_number = str(data.get("invoice_number") or file_hash[:12])
+            vendor_name = str(data.get("vendor_name") or "Unknown Vendor")
+            return session.execute(
+                select(InvoiceRecord).where(
+                    InvoiceRecord.invoice_number == invoice_number,
+                    InvoiceRecord.vendor_name == vendor_name,
+                )
+            ).scalar_one_or_none()
+
+        if workflow.target_table == "receipts":
+            merchant = str(data.get("merchant_name") or "Unknown Merchant")
+            transaction_date = str(data.get("transaction_date") or "1970-01-01")
+            total_amount = _to_float(data.get("total_amount")) or 0.0
+            return session.execute(
+                select(ReceiptRecord).where(
+                    ReceiptRecord.merchant_name == merchant,
+                    ReceiptRecord.transaction_date == transaction_date,
+                    ReceiptRecord.total_amount == total_amount,
+                )
+            ).scalar_one_or_none()
+
+        if workflow.target_table == "identity_documents":
+            id_type = str(data.get("id_type") or "national_id")
+            id_number = str(data.get("id_number") or file_hash[:12])
+            return session.execute(
+                select(IdentityDocumentRecord).where(
+                    IdentityDocumentRecord.id_type == id_type,
+                    IdentityDocumentRecord.id_number == id_number,
+                )
+            ).scalar_one_or_none()
+
+        key_parts = [
+            str(data[key]) for key in workflow.upsert_key if data.get(key) is not None
+        ]
+        natural_key = "|".join(key_parts) if key_parts else file_hash
+        return session.execute(
+            select(ExtractedGenericRecord).where(
+                ExtractedGenericRecord.doc_type == workflow.doc_type,
+                ExtractedGenericRecord.natural_key == natural_key,
+            )
+        ).scalar_one_or_none()
 
     def approve_and_upsert(
         self,
@@ -119,6 +253,21 @@ class DigitizationRepository:
             doc_row.status = DigitizationStatus.COMPLETED.value
             doc_row.db_table = table_name
             doc_row.db_record_id = record_id
+            issues = list(doc_row.validation_issues_json or [])
+            doc_row.validation_issues_json = [
+                issue for issue in issues if issue.get("field") != "__duplicate__"
+            ]
+            if len(doc_row.validation_issues_json) != len(issues):
+                doc_row.error_message = None
+                audit_trail = list(doc_row.audit_trail_json or [])
+                audit_trail.append(
+                    AuditStep(
+                        stage="duplicate_approved",
+                        status="ok",
+                        detail="Duplicate record approved and upserted.",
+                    ).model_dump(mode="json")
+                )
+                doc_row.audit_trail_json = audit_trail
             session.commit()
             return self._serialize_document(doc_row)
 
@@ -129,6 +278,8 @@ class DigitizationRepository:
         document_id: int,
         data: dict[str, Any],
         file_hash: str,
+        *,
+        reject_existing: bool = False,
     ) -> tuple[str, str]:
         table = workflow.target_table
 
@@ -141,6 +292,8 @@ class DigitizationRepository:
                     InvoiceRecord.vendor_name == vendor,
                 )
             ).scalar_one_or_none()
+            if reject_existing and row is not None and row.document_id != document_id:
+                raise DuplicateNaturalKeyError
             if row is None:
                 row = InvoiceRecord(
                     document_id=document_id,
@@ -183,6 +336,8 @@ class DigitizationRepository:
                     ReceiptRecord.total_amount == total,
                 )
             ).scalar_one_or_none()
+            if reject_existing and row is not None and row.document_id != document_id:
+                raise DuplicateNaturalKeyError
             if row is None:
                 row = ReceiptRecord(
                     document_id=document_id,
@@ -210,6 +365,8 @@ class DigitizationRepository:
                     IdentityDocumentRecord.id_number == id_number,
                 )
             ).scalar_one_or_none()
+            if reject_existing and row is not None and row.document_id != document_id:
+                raise DuplicateNaturalKeyError
             if row is None:
                 row = IdentityDocumentRecord(
                     document_id=document_id,
@@ -236,6 +393,8 @@ class DigitizationRepository:
                 ExtractedGenericRecord.natural_key == natural_key,
             )
         ).scalar_one_or_none()
+        if reject_existing and row is not None and row.document_id != document_id:
+            raise DuplicateNaturalKeyError
         if row is None:
             row = ExtractedGenericRecord(
                 document_id=document_id,

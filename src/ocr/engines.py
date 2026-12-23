@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import shutil
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -27,12 +28,28 @@ class PDFTextOCREngine(BaseOCREngine):
         return True
 
     def extract(self, doc: PreparedDocument) -> OCRResult:
-        text = doc.plain_text or doc.embedded_pdf_text
-        blocks = [
-            OCRTextBlock(text=line.strip(), confidence=1.0, page=1)
-            for line in text.splitlines()
-            if line.strip()
-        ]
+        if doc.plain_text:
+            text = doc.plain_text
+            blocks = [
+                OCRTextBlock(text=line.strip(), confidence=1.0, page=1)
+                for line in text.splitlines()
+                if line.strip()
+            ]
+        elif doc.embedded_pdf_pages:
+            text = "\n\n".join(page for page in doc.embedded_pdf_pages if page).strip()
+            blocks = [
+                OCRTextBlock(text=line.strip(), confidence=1.0, page=page_idx)
+                for page_idx, page_text in enumerate(doc.embedded_pdf_pages, start=1)
+                for line in page_text.splitlines()
+                if line.strip()
+            ]
+        else:
+            text = doc.embedded_pdf_text
+            blocks = [
+                OCRTextBlock(text=line.strip(), confidence=1.0, page=1)
+                for line in text.splitlines()
+                if line.strip()
+            ]
         return OCRResult(
             engine=self.name,
             full_text=text,
@@ -279,12 +296,7 @@ class CompositeOCREngine(BaseOCREngine):
     def is_available(self) -> bool:
         return True
 
-    def extract(self, doc: PreparedDocument) -> OCRResult:
-        # 1. Digital text (plain text or digital PDF) gets priority if substantial
-        if doc.plain_text or len(doc.embedded_pdf_text) >= 40:
-            return self._pdf_engine.extract(doc)
-
-        # 2. Try dedicated OCR engines in preference order
+    def _extract_with_fallback(self, doc: PreparedDocument) -> OCRResult:
         warnings: list[str] = []
         for engine in self.engines:
             if not engine.is_available():
@@ -299,7 +311,6 @@ class CompositeOCREngine(BaseOCREngine):
             except Exception as exc:
                 warnings.append(f"OCR engine '{engine.name}' failed: {exc}")
 
-        # 3. Return empty OCRResult with diagnostic warnings (VLM extractor can still read images directly)
         return OCRResult(
             engine="none",
             full_text="",
@@ -308,6 +319,71 @@ class CompositeOCREngine(BaseOCREngine):
             average_confidence=0.0,
             warnings=warnings,
         )
+
+    def _extract_mixed_pdf(self, doc: PreparedDocument) -> OCRResult:
+        page_texts: list[str] = []
+        blocks: list[OCRTextBlock] = []
+        warnings: list[str] = []
+        engines = {"pdftext"}
+        confidences: list[float] = []
+
+        for page_idx, embedded_text in enumerate(doc.embedded_pdf_pages):
+            if embedded_text:
+                page_texts.append(embedded_text)
+                confidences.append(1.0)
+                blocks.extend(
+                    OCRTextBlock(text=line.strip(), confidence=1.0, page=page_idx + 1)
+                    for line in embedded_text.splitlines()
+                    if line.strip()
+                )
+                continue
+
+            if page_idx >= len(doc.page_images_png):
+                page_texts.append("")
+                warnings.append(f"PDF page {page_idx + 1} has no rendered image for OCR.")
+                confidences.append(0.0)
+                continue
+
+            page_doc = replace(
+                doc,
+                page_images_png=[doc.page_images_png[page_idx]],
+                embedded_pdf_pages=[],
+                embedded_pdf_text="",
+            )
+            result = self._extract_with_fallback(page_doc)
+            page_texts.append(result.full_text.strip())
+            warnings.extend(result.warnings)
+            confidences.append(result.average_confidence if result.full_text.strip() else 0.0)
+            if result.full_text.strip():
+                engines.add(result.engine)
+            for block in result.blocks:
+                block.page = page_idx + 1
+                blocks.append(block)
+
+        return OCRResult(
+            engine=f"composite:{','.join(sorted(engines))}",
+            full_text="\n\n".join(text for text in page_texts if text).strip(),
+            blocks=blocks,
+            page_count=doc.page_count,
+            average_confidence=round(sum(confidences) / len(confidences), 4) if confidences else 0.0,
+            warnings=warnings,
+        )
+
+    def extract(self, doc: PreparedDocument) -> OCRResult:
+        if doc.plain_text:
+            return self._pdf_engine.extract(doc)
+
+        if doc.embedded_pdf_pages:
+            populated_pages = [bool(text) for text in doc.embedded_pdf_pages]
+            if all(populated_pages):
+                return self._pdf_engine.extract(doc)
+            if any(populated_pages):
+                return self._extract_mixed_pdf(doc)
+
+        if len(doc.embedded_pdf_text) >= 40:
+            return self._pdf_engine.extract(doc)
+
+        return self._extract_with_fallback(doc)
 
 
 def build_ocr_engine(settings: Settings, llm: BaseVisionLLM | None = None) -> CompositeOCREngine:

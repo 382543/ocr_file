@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import openpyxl
+import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 
@@ -31,6 +32,7 @@ class PreparedDocument:
     raw_bytes: bytes
     page_images_png: list[bytes] = field(default_factory=list)
     embedded_pdf_text: str = ""
+    embedded_pdf_pages: list[str] = field(default_factory=list)
     plain_text: str = ""
     page_count: int = 1
 
@@ -45,6 +47,7 @@ def _enhance_image_bytes(raw_bytes: bytes) -> bytes:
             img = img.convert("RGB")
 
         arr = np.array(img)
+        arr = cv2.fastNlMeansDenoisingColored(arr, None, 6, 6, 7, 21)
         h, w = arr.shape[:2]
         # Upscale low-resolution images to improve OCR readability
         if max(h, w) < 1000:
@@ -61,23 +64,21 @@ def _enhance_image_bytes(raw_bytes: bytes) -> bytes:
         return buf.getvalue()
 
 
-def _extract_pdf_content(raw_bytes: bytes) -> tuple[str, list[bytes], int]:
-    """Extract embedded text and embedded images from a PDF using pypdf."""
+def _extract_pdf_content(raw_bytes: bytes) -> tuple[list[str], list[bytes], int]:
+    """Extract embedded text and render all PDF pages for OCR."""
     reader = PdfReader(io.BytesIO(raw_bytes))
-    texts: list[str] = []
+    texts = [(page.extract_text() or "").strip() for page in reader.pages]
     images: list[bytes] = []
-
-    for page in reader.pages:
-        page_text = (page.extract_text() or "").strip()
-        if page_text:
-            texts.append(page_text)
-        for img_file in getattr(page, "images", []):
-            try:
-                images.append(_enhance_image_bytes(img_file.data))
-            except Exception:
-                continue
-
-    return "\n\n".join(texts).strip(), images, max(1, len(reader.pages))
+    document = pdfium.PdfDocument(raw_bytes)
+    try:
+        for page in document:
+            rendered = page.render(scale=200 / 72).to_pil()
+            image_buffer = io.BytesIO()
+            rendered.save(image_buffer, format="PNG")
+            images.append(_enhance_image_bytes(image_buffer.getvalue()))
+    finally:
+        document.close()
+    return texts, images, max(1, len(reader.pages))
 
 
 def _extract_docx_text(raw_bytes: bytes) -> str:
@@ -146,14 +147,15 @@ def prepare_document(
         )
 
     if ext == ".pdf":
-        embedded_text, images, page_count = _extract_pdf_content(raw_bytes)
+        embedded_pages, images, page_count = _extract_pdf_content(raw_bytes)
         return PreparedDocument(
             file_name=resolved_name,
             file_hash=file_hash,
             extension=ext,
             raw_bytes=raw_bytes,
             page_images_png=images,
-            embedded_pdf_text=embedded_text,
+            embedded_pdf_text="\n\n".join(text for text in embedded_pages if text).strip(),
+            embedded_pdf_pages=embedded_pages,
             page_count=page_count,
         )
 
