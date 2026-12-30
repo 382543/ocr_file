@@ -14,7 +14,7 @@ exporters handle persistence and output. No database schema change or
 LangGraph checkpoint/chat-history persistence is introduced.
 
 ```text
-Document (Image / PDF / DOCX / XLSX / CSV / Text)
+Document (Image / PDF / Office / Text / Web / E-book)
    |
    v
 LangGraph StateGraph
@@ -92,6 +92,44 @@ LangGraph StateGraph
    ```
    - Web UI for uploading documents/Excel files & chatting with Excel AI: `http://127.0.0.1:8000/excel-ai`
    - Interactive API docs: `http://127.0.0.1:8000/docs`
+
+## Document formats and Windows setup
+
+| Upload formats | How the pipeline reads them |
+| --- | --- |
+| PNG, JPG/JPEG, WEBP, BMP, TIF/TIFF, PDF | Embedded PDF text and OCR on page images |
+| DOCX, XLSX, XLSM, CSV, TSV, TXT, MD, JSON, LOG | Direct text or cell extraction |
+| HTML/HTM, XML, EPUB | Direct text extraction from markup or book chapters |
+| DOC, PPT, PPTX, ODT, RTF | LibreOffice converts to PDF for text extraction and OCR |
+| XLS, ODS | LibreOffice converts to XLSX for cell extraction |
+| MOBI | Calibre converts to EPUB for chapter extraction |
+
+Install LibreOffice only for the Office formats that require conversion.
+Calibre is needed only for MOBI. On Windows, add the folders containing the
+required executables to the backend user's `PATH` (typically
+`C:\Program Files\LibreOffice\program` and `C:\Program Files\Calibre2`).
+Open a new PowerShell window and run the check for each installed converter.
+
+```powershell
+Get-Command soffice
+Get-Command ebook-convert
+```
+
+Conversion runs locally. The pipeline removes temporary input and output files
+after each conversion, including on failure. Extraction still uses the configured
+LLM provider. A cloud provider can receive document text or page images.
+
+To use RapidOCR on Windows, run both commands from the project root so the
+server uses the same Python 3.12 installation as the OCR engine.
+
+```powershell
+py -3.12 -m pip install -e ".[rapidocr]"
+py -3.12 -m src.cli serve
+```
+
+If OCR finds no readable text and the model cannot inspect page images, the
+document goes to `needs_review`. After fixing OCR and restarting the server,
+upload the same file again to update its history entry.
 
 ## Database Setup
 
