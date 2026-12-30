@@ -96,6 +96,25 @@ button.secondary {
   text-decoration: underline;
 }
 
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.delete-button {
+  padding: 5px 10px;
+  background: #fff;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+.delete-button:hover:not(:disabled),
+.delete-button:focus-visible {
+  background: #fef2f2;
+  border-color: #dc2626;
+}
+
 .notice {
   padding: 12px 14px;
   border-radius: 7px;

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from threading import Lock
 from typing import Any
+from zipfile import BadZipFile
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from src.api.ui import EXCEL_AI_HTML
+from src.exporters.document_cleanup import remove_document_exports
 from src.models import (
     DigitizationResult,
     ExcelAnswer,
@@ -39,6 +42,7 @@ class ApproveDocumentRequest(BaseModel):
 def create_app(context: PipelineContext | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     ctx = context or build_pipeline()
+    export_lock = Lock()
 
     app = FastAPI(
         title="Agentic Document Digitization API",
@@ -79,11 +83,12 @@ def create_app(context: PipelineContext | None = None) -> FastAPI:
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         try:
-            return ctx.orchestrator.process_file(
-                file_bytes=raw,
-                file_name=file.filename or "document.bin",
-                forced_doc_type=doc_type or None,
-            )
+            with export_lock:
+                return ctx.orchestrator.process_file(
+                    file_bytes=raw,
+                    file_name=file.filename or "document.bin",
+                    forced_doc_type=doc_type or None,
+                )
         except (InvalidDocumentError, DocumentConversionError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -113,6 +118,25 @@ def create_app(context: PipelineContext | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Document not found.")
         return doc
 
+    @app.delete("/documents/{document_id}", status_code=204)
+    def delete_document(document_id: int, if_match: str | None = Header(None)) -> Response:
+        with export_lock:
+            doc = get_document(document_id)
+            file_hash = doc["file_hash"]
+            if if_match is not None and if_match != f'"{file_hash}"':
+                raise HTTPException(412, "This document changed. Refresh the list and try again.")
+            try:
+                with remove_document_exports(
+                    file_hash, ctx.settings.excel_export_path, ctx.settings.files_export_dir
+                ):
+                    if not ctx.repository.delete_document(document_id, file_hash):
+                        raise HTTPException(404, "Document not found.")
+            except (OSError, BadZipFile, ValueError) as exc:
+                raise HTTPException(
+                    409, "Could not update exports. Close any open export files and try again."
+                ) from exc
+        return Response(status_code=204)
+
     @app.post("/documents/{document_id}/approve")
     def approve_document(document_id: int, body: ApproveDocumentRequest) -> dict[str, Any]:
         doc = ctx.repository.get_document(document_id)
@@ -134,12 +158,14 @@ def create_app(context: PipelineContext | None = None) -> FastAPI:
 
     @app.post("/export/sync")
     def sync_excel_export() -> dict[str, str]:
-        out_path = ctx.excel_exporter.sync_from_repository(ctx.repository)
+        with export_lock:
+            out_path = ctx.excel_exporter.sync_from_repository(ctx.repository)
         return {"excel_path": str(out_path)}
 
     @app.get("/export/excel")
     def download_excel() -> FileResponse:
-        out_path = ctx.excel_exporter.sync_from_repository(ctx.repository)
+        with export_lock:
+            out_path = ctx.excel_exporter.sync_from_repository(ctx.repository)
         return FileResponse(
             path=out_path,
             filename=out_path.name,

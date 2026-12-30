@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -413,6 +413,16 @@ class DigitizationRepository:
         with self.session_factory() as session:
             row = session.get(DocumentRecord, document_id)
             return self._serialize_document(row) if row else None
+
+    def delete_document(self, document_id: int, file_hash: str) -> bool:
+        """Delete a single matching upload. Foreign keys cascade only to rows it owns."""
+        with self.session_factory.begin() as session:
+            result = session.execute(
+                delete(DocumentRecord).where(
+                    DocumentRecord.id == document_id, DocumentRecord.file_hash == file_hash
+                )
+            )
+            return result.rowcount == 1
 
     def list_documents(
         self, *, doc_type: str | None = None, status: str | None = None, limit: int = 100

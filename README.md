@@ -36,7 +36,7 @@ LangGraph StateGraph
    | retries remaining ------+
    | valid or retries exhausted
    v
-[Persist + Export] -> Existing SQLAlchemy repository (SQLite or PostgreSQL)
+[Persist + Export] -> Existing SQLAlchemy repository (SQLite, MySQL or PostgreSQL)
                       and Excel, per-document JSON, and per-category CSV exporters
 ```
 
@@ -102,13 +102,17 @@ LangGraph StateGraph
 | HTML/HTM, XML, EPUB | Direct text extraction from markup or book chapters |
 | DOC, PPT, PPTX, ODT, RTF | LibreOffice converts to PDF for text extraction and OCR |
 | XLS, ODS | LibreOffice converts to XLSX for cell extraction |
-| MOBI | Calibre converts to EPUB for chapter extraction |
+| MOBI | Calibre converts to EPUB when available. A built-in reader handles common unprotected books. |
 
 Install LibreOffice only for the Office formats that require conversion.
-Calibre is needed only for MOBI. On Windows, add the folders containing the
-required executables to the backend user's `PATH` (typically
-`C:\Program Files\LibreOffice\program` and `C:\Program Files\Calibre2`).
-Open a new PowerShell window and run the check for each installed converter.
+Each conversion uses its own temporary LibreOffice profile.
+Without Calibre, the built-in MOBI reader accepts up to 16 MiB of uncompressed
+or PalmDOC-compressed text in classic MOBI books through version 6, encoded as
+UTF-8 or Windows-1252. For other variants, install Calibre or upload an
+unprotected EPUB. The backend checks `PATH` and the standard
+Windows installation folders under Program Files for both applications.
+For a custom location, add the executable's folder to the backend user's
+`PATH`. Open a new PowerShell window to check which commands are on `PATH`.
 
 ```powershell
 Get-Command soffice
@@ -149,14 +153,19 @@ uploads are persisted by the backend automatically. Click a file name or its
 SQL table/record reference in the history to view the saved extraction, status,
 and database reference; this reads the saved result and does not reprocess the
 file. Documents marked `needs_review` do not overwrite domain records until
-approved. The frontend does not execute SQL or write to the database directly.
+approved. Select **Delete** beside **View** in **Recent documents** and confirm
+the filename to remove one document, its linked SQL rows and its entries in
+the generated Excel, CSV and JSON exports. The original file, backups and
+previous downloads remain on disk. Close any open export files before deleting.
+The frontend does not execute SQL or write to the database directly.
 The embedded `/excel-ai` page remains available separately; its Q&A currently
 reads workbook data rather than querying SQLAlchemy records.
 
-Start the backend from the project root in one PowerShell terminal:
+Start the backend from the project root in one Windows terminal using the
+Python installation with RapidOCR.
 
 ```powershell
-python -m src.cli serve
+py -3.12 -m src.cli serve
 ```
 
 In a second PowerShell terminal, from the project root:

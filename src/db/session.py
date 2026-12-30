@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.db.orm import Base
@@ -11,12 +11,19 @@ from src.db.orm import Base
 def create_db_engine(database_url: str) -> Engine:
     """Create a SQLAlchemy engine with appropriate dialect flags."""
     connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
-    return create_engine(
+    engine = create_engine(
         database_url,
         connect_args=connect_args,
         pool_pre_ping=True,
         future=True,
     )
+    if engine.dialect.name == "sqlite":
+        # SQLite requires this on every connection for ON DELETE CASCADE.
+        @event.listens_for(engine, "connect")
+        def enable_foreign_keys(connection, _record):
+            connection.execute("PRAGMA foreign_keys = ON")
+
+    return engine
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:

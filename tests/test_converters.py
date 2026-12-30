@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -27,7 +28,23 @@ class DocumentConverterTests(unittest.TestCase):
                         converter="libreoffice",
                     )
 
-    @patch("src.ocr.converters.shutil.which", return_value=None)
+    def test_windows_converter_discovery_without_path_changes(self) -> None:
+        from src.ocr import converters
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            os.environ, {"ProgramFiles": folder, "PATH": ""}
+        ), patch.object(converters.sys, "platform", "win32"):
+            for tool, location in (
+                ("soffice", "LibreOffice/program/soffice.exe"),
+                ("ebook-convert", "Calibre2/ebook-convert.exe"),
+            ):
+                with self.subTest(tool=tool):
+                    executable = Path(folder) / location
+                    executable.parent.mkdir(parents=True)
+                    executable.touch()
+                    self.assertEqual(converters.find_converter(tool), str(executable))
+
+    @patch("src.ocr.converters.find_converter", return_value=None)
     def test_missing_converter_names_required_application_and_source_format(
         self, _which: object
     ) -> None:
@@ -91,6 +108,7 @@ class DocumentConverterTests(unittest.TestCase):
                 "pdf",
                 "--outdir",
                 str(temporary_directories[0]),
+                "-env:UserInstallation=" + (temporary_directories[0] / "profile").as_uri(),
                 str(temporary_directories[0] / "input.doc"),
             ],
         )

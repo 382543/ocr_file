@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,7 +13,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from src.ocr import preprocess
-from src.ocr.converters import DocumentConversionError, convert_document_bytes
+from src.ocr.converters import DocumentConversionError, convert_document_bytes, find_converter
 
 
 def _pdf_bytes() -> bytes:
@@ -143,7 +142,7 @@ class PreprocessFormatTests(unittest.TestCase):
             with self.subTest(ext=ext), self.assertRaisesRegex(ValueError, ext.upper()):
                 self._prepare("empty." + ext, b"")
 
-    @unittest.skipUnless(shutil.which("soffice"), "LibreOffice is not on PATH")
+    @unittest.skipUnless(find_converter("soffice"), "LibreOffice is unavailable")
     def test_libreoffice_round_trips(self):
         slide = b"""<?xml version="1.0" encoding="UTF-8"?>
         <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -184,7 +183,7 @@ class PreprocessFormatTests(unittest.TestCase):
                     text = doc.plain_text if source == ".xlsx" else doc.embedded_pdf_text
                     self.assertIn(marker, text)
 
-    @unittest.skipUnless(shutil.which("ebook-convert"), "Calibre is not on PATH")
+    @unittest.skipUnless(find_converter("ebook-convert"), "Calibre is unavailable")
     def test_calibre_mobi_round_trip(self):
         raw = convert_document_bytes(
             _epub_bytes(), source_suffix=".epub", output_suffix=".mobi", converter="calibre"

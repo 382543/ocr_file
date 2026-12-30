@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { downloadExcel, getDocument, listDocuments, uploadDocument } from "./api.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { deleteDocument, downloadExcel, getDocument, listDocuments, uploadDocument } from "./api.js";
 import "./App.css";
 
 function errorText(error) {
@@ -28,35 +28,29 @@ function App() {
   const [result, setResult] = useState(null);
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const historyRequest = useRef(0);
+  const detailRequest = useRef(0);
 
-  const refreshDocuments = useCallback(async () => {
-    try {
-      setDocuments(await listDocuments());
-      setHistoryError("");
-    } catch (error) {
-      setHistoryError(errorText(error));
-    }
+  const refreshDocuments = useCallback((signal) => {
+    const request = ++historyRequest.current;
+    const current = () => !signal?.aborted && request === historyRequest.current;
+    return listDocuments()
+      .then((items) => {
+        if (!current()) return;
+        setDocuments(items);
+        setHistoryError("");
+      })
+      .catch((error) => {
+        if (current()) setHistoryError(errorText(error));
+      });
   }, []);
 
   useEffect(() => {
-    let active = true;
-    void listDocuments()
-      .then((items) => {
-        if (active) {
-          setDocuments(items);
-          setHistoryError("");
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setHistoryError(errorText(error));
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+    const controller = new AbortController();
+    void refreshDocuments(controller.signal);
+    return () => controller.abort();
+  }, [refreshDocuments]);
 
   async function handleUpload(event) {
     event.preventDefault();
@@ -69,6 +63,7 @@ function App() {
 
     setUploading(true);
     setRequestError("");
+    detailRequest.current++;
     setSelectedDocument(null);
     setSelectedId(null);
     try {
@@ -83,14 +78,44 @@ function App() {
   }
 
   async function handleSelectDocument(id) {
+    const request = ++detailRequest.current;
     setSelectedId(id);
     setResult(null);
     setSelectedDocument(null);
     setRequestError("");
     try {
-      setSelectedDocument(await getDocument(id));
+      const doc = await getDocument(id);
+      if (request === detailRequest.current) setSelectedDocument(doc);
     } catch (error) {
-      setRequestError(errorText(error));
+      if (request === detailRequest.current) setRequestError(errorText(error));
+    }
+  }
+
+  async function handleDelete(doc) {
+    const confirmed = window.confirm(
+      `Delete "${doc.file_name}" (#${doc.id})?\n\n` +
+      "This permanently removes the history entry, linked SQL records and generated exports " +
+      "for this document. Your original file stays on your computer.",
+    );
+    if (!confirmed) return;
+
+    setDeletingId(doc.id);
+    setHistoryError("");
+    historyRequest.current++;
+    try {
+      await deleteDocument(doc.id, doc.file_hash);
+      setDocuments((items) => items.filter((item) => item.id !== doc.id));
+      if (selectedId === doc.id) {
+        detailRequest.current++;
+        setSelectedId(null);
+        setSelectedDocument(null);
+      }
+      setResult((latest) => latest?.document_id === doc.id ? null : latest);
+      await refreshDocuments();
+    } catch (error) {
+      setHistoryError(errorText(error));
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -124,7 +149,7 @@ function App() {
             Upload a file, inspect stored extraction results, and export records.
           </p>
         </div>
-        <button type="button" onClick={handleExport} disabled={exporting}>
+        <button type="button" onClick={handleExport} disabled={exporting || deletingId !== null}>
           {exporting ? "Preparing export..." : "Download Excel"}
         </button>
       </header>
@@ -146,7 +171,7 @@ function App() {
             accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.xlsm,.odt,.ods,.rtf,.txt,.md,.csv,.tsv,.json,.log,.html,.htm,.xml,.epub,.mobi"
             required
           />
-          <button type="submit" disabled={uploading}>
+          <button type="submit" disabled={uploading || deletingId !== null}>
             {uploading ? "Processing..." : "Upload and process"}
           </button>
         </form>
@@ -210,6 +235,7 @@ function App() {
           <button
             type="button"
             className="secondary"
+            disabled={deletingId !== null}
             onClick={() => void refreshDocuments()}
           >
             Refresh
@@ -231,7 +257,7 @@ function App() {
                   <th>Type</th>
                   <th>Status</th>
                   <th>SQL record</th>
-                  <th>Details</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -241,6 +267,7 @@ function App() {
                       <button
                         type="button"
                         className="text-button"
+                        disabled={deletingId !== null}
                         aria-pressed={selectedId === doc.id}
                         onClick={() => void handleSelectDocument(doc.id)}
                       >
@@ -254,6 +281,7 @@ function App() {
                         <button
                           type="button"
                           className="text-button"
+                          disabled={deletingId !== null}
                           aria-pressed={selectedId === doc.id}
                           onClick={() => void handleSelectDocument(doc.id)}
                         >
@@ -268,14 +296,26 @@ function App() {
                       )}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="text-button"
-                        aria-pressed={selectedId === doc.id}
-                        onClick={() => void handleSelectDocument(doc.id)}
-                      >
-                        View
-                      </button>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={deletingId !== null}
+                          aria-pressed={selectedId === doc.id}
+                          onClick={() => void handleSelectDocument(doc.id)}
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          className="delete-button"
+                          aria-label={`Delete ${doc.file_name} (document ${doc.id})`}
+                          disabled={uploading || exporting || deletingId !== null}
+                          onClick={() => void handleDelete(doc)}
+                        >
+                          {deletingId === doc.id ? "Deleting..." : "Delete"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

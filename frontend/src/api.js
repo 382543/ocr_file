@@ -43,6 +43,13 @@ export async function getDocument(documentId) {
   return response.json();
 }
 
+export async function deleteDocument(documentId, fileHash) {
+  await request(`/documents/${encodeURIComponent(documentId)}`, {
+    method: "DELETE",
+    headers: { "If-Match": `"${fileHash}"` },
+  });
+}
+
 export async function downloadExcel() {
   const response = await request("/export/excel");
   return response.blob();

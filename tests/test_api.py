@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import io
+import json
 import shutil
 import tempfile
 import unittest
@@ -13,11 +15,14 @@ from unittest.mock import patch
 import openpyxl
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
+from sqlalchemy import select
 
 from src.api.app import create_app
 from src.config import Settings
+from src.db.orm import InvoiceLineItemRecord
 from src.llm.providers import HeuristicFallbackLLM
 from src.runtime import build_pipeline
+from tests.test_mobi import _book
 
 
 def _archive(name: str, content: bytes) -> bytes:
@@ -65,6 +70,82 @@ class APIIntegrationTests(unittest.TestCase):
         self.assertTrue(
             {"invoice", "receipt", "identity_document", "resume", "rent_bill"}.issubset(doc_types)
         )
+
+    def test_delete_one_document_removes_only_its_record_and_exports(self) -> None:
+        def upload(text):
+            response = self.client.post("/documents/digitize", files={"file": ("notes.txt", text)})
+            self.assertEqual(response.status_code, 200)
+            return response.json()["document_id"]
+
+        first = upload(b"Meeting notes from the summer planning session.")
+        second = upload(b"Meeting notes from the winter planning session.")
+        url = f"/documents/{first}"
+        doc = self.client.get(url).json()
+        self.assertEqual(doc["db_table"], "extracted_records")
+        self.assertEqual(self.client.delete(url, headers={"If-Match": '"stale"'}).status_code, 412)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        response = self.client.delete(url, headers={"If-Match": f'"{doc["file_hash"]}"'})
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertEqual([d["id"] for d in self.client.get("/documents").json()], [second])
+        records = self.client.get("/records/general_document").json()
+        self.assertEqual([r["document_id"] for r in records], [second])
+        folder = self.ctx.settings.files_export_dir
+        self.assertEqual(
+            [json.loads(p.read_text(encoding="utf-8"))["document_id"] for p in folder.rglob("*.json")],
+            [second],
+        )
+        with (folder / "general_document.csv").open(encoding="utf-8", newline="") as stream:
+            self.assertEqual([int(r["document_id"]) for r in csv.DictReader(stream)], [second])
+        wb = openpyxl.load_workbook(self.ctx.settings.excel_export_path)
+        try:
+            for name in ("All_Documents", "general_document"):
+                self.assertEqual([r[0] for r in list(wb[name].values)[1:]], [second])
+        finally:
+            wb.close()
+        self.assertGreater(upload(b"Meeting notes from the summer planning session."), 0)
+        self.assertEqual(len(self.client.get("/records/general_document").json()), 2)
+
+    def test_delete_review_and_invoice_with_items(self) -> None:
+        content = (
+            b"Vendor: Horizon Labs\nInvoice Number: INV-777\nIssue Date: 2026-12-01\n"
+            b"Due Date: 2026-12-15\nSubtotal: $500.00\nTax: $50.00\nTotal Due: $550.00\n"
+        )
+        def upload(text):
+            return self.client.post("/documents/digitize", files={"file": ("bill.txt", text)}).json()
+
+        invoice = upload(content)
+        duplicate = upload(content + b"Copy")
+        self.assertEqual(duplicate["status"], "needs_review")
+        self.assertEqual(self.client.delete(f'/documents/{duplicate["document_id"]}').status_code, 204)
+        [record] = self.client.get("/records/invoice").json()
+        with self.ctx.repository.session_factory.begin() as session:
+            session.add(InvoiceLineItemRecord(invoice_id=record["id"], description="Test line"))
+        self.assertEqual(self.client.delete(f'/documents/{invoice["document_id"]}').status_code, 204)
+        self.assertEqual(self.client.get("/records/invoice").json(), [])
+        with self.ctx.repository.session_factory() as session:
+            self.assertIsNone(session.scalar(select(InvoiceLineItemRecord)))
+        self.assertEqual(self.client.get("/documents").json(), [])
+
+    def test_delete_failure_preserves_sql_and_exports(self) -> None:
+        result = self.client.post(
+            "/documents/digitize", files={"file": ("memo.txt", b"Team meeting notes for next week")}
+        ).json()
+        url = f'/documents/{result["document_id"]}'
+        def files():
+            return {p: p.read_bytes() for p in (self.tmp_dir / "exports").rglob("*") if p.is_file()}
+
+        before = files()
+        self.assertEqual(len(before), 3)
+        with patch.object(self.ctx.repository, "delete_document", side_effect=RuntimeError("failure")):
+            client = TestClient(create_app(self.ctx), raise_server_exceptions=False)
+            self.assertEqual(client.delete(url).status_code, 500)
+        self.assertEqual(files(), before)
+        with patch.object(Path, "replace", side_effect=PermissionError("locked")):
+            self.assertEqual(self.client.delete(url).status_code, 409)
+        self.assertEqual(files(), before)
+        self.assertEqual(self.client.get(url).status_code, 200)
 
     def test_invalid_uploads_return_preprocessing_errors(self) -> None:
         client = TestClient(create_app(self.ctx), raise_server_exceptions=False)
@@ -114,6 +195,24 @@ class APIIntegrationTests(unittest.TestCase):
                     response = client.post(route, files={field: ("memo.txt", b"Meeting notes")})
                     self.assertEqual(response.status_code, 500)
                     self.assertNotIn("private data", response.text)
+
+    @patch("src.ocr.converters.find_converter", return_value=None)
+    def test_mobi_without_calibre_saves_only_readable_books(self, _find) -> None:
+        markup = b"<p>A short story about a slow train.</p><script>hidden</script>"
+        locked = self.client.post(
+            "/documents/batch", files={"files": ("locked.mobi", _book(markup, encryption=1))}
+        )
+        self.assertEqual(locked.status_code, 400)
+        self.assertIn("unprotected", locked.json()["detail"])
+        self.assertEqual(self.client.get("/documents").json(), [])
+
+        result = self.client.post("/documents/digitize", files={"file": ("story.mobi", _book(markup))})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["status"], "completed")
+        [stored] = self.client.get("/documents").json()
+        self.assertEqual(stored["file_name"], "story.mobi")
+        self.assertEqual(stored["ocr_text"], "A short story about a slow train.")
+        self.assertIsNotNone(stored["db_record_id"])
 
     def test_html_upload_saves_extracted_invoice_in_history(self) -> None:
         content = (

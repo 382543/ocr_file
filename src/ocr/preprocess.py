@@ -19,7 +19,7 @@ from PIL import Image, ImageOps
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from src.ocr.converters import convert_document_bytes
+from src.ocr.converters import ConverterUnavailableError, convert_document_bytes
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 _PLAIN_TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".tsv", ".json", ".log"}
@@ -188,9 +188,19 @@ def prepare_document(
     content, content_ext = raw_bytes, ext
     if ext in _CONVERSIONS:
         converter, content_ext = _CONVERSIONS[ext]
-        content = convert_document_bytes(
-            raw_bytes, source_suffix=ext, output_suffix=content_ext, converter=converter
-        )
+        try:
+            content = convert_document_bytes(
+                raw_bytes, source_suffix=ext, output_suffix=content_ext, converter=converter
+            )
+        except ConverterUnavailableError:
+            if ext != ".mobi":
+                raise
+            from src.ocr.mobi import read_mobi_html
+
+            try:
+                content, content_ext = read_mobi_html(raw_bytes), ".html"
+            except ValueError as exc:
+                raise InvalidDocumentError(str(exc)) from exc
 
     if content_ext in TEXT_EXTENSIONS:
         try:

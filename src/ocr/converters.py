@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Literal
@@ -10,6 +12,28 @@ from typing import Literal
 
 class DocumentConversionError(ValueError):
     """Raised when a local document conversion cannot be completed."""
+
+
+class ConverterUnavailableError(DocumentConversionError):
+    """The required converter is not installed or cannot be found."""
+
+
+def find_converter(name: Literal["soffice", "ebook-convert"]) -> str | None:
+    """Find a converter even when its Windows installer did not update PATH."""
+    executable = shutil.which(name)
+    if executable or sys.platform != "win32":
+        return executable
+    relative_path = {
+        "soffice": "LibreOffice/program/soffice.exe",
+        "ebook-convert": "Calibre2/ebook-convert.exe",
+    }[name]
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        folder = os.environ.get(variable)
+        if folder:
+            path = Path(folder) / relative_path
+            if path.is_file():
+                return str(path)
+    return None
 
 
 def _validated_suffix(suffix: str, *, name: str) -> str:
@@ -40,9 +64,9 @@ def convert_document_bytes(
     else:
         raise DocumentConversionError(f"Unsupported document converter: {converter!r}")
 
-    executable = shutil.which(executable_name)
+    executable = find_converter(executable_name)
     if executable is None:
-        raise DocumentConversionError(
+        raise ConverterUnavailableError(
             f"{application} is required to convert {source_suffix} documents "
             f"({executable_name} was not found)."
         )
@@ -54,6 +78,8 @@ def convert_document_bytes(
             input_path.write_bytes(raw_bytes)
 
             if converter == "libreoffice":
+                # Keep uploads separate from the user's open windows and other conversions.
+                profile = (Path(temporary_directory) / "profile").as_uri()
                 arguments = [
                     executable,
                     "--headless",
@@ -61,6 +87,7 @@ def convert_document_bytes(
                     output_suffix[1:],
                     "--outdir",
                     temporary_directory,
+                    f"-env:UserInstallation={profile}",
                     str(input_path),
                 ]
             else:

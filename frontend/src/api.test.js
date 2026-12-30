@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { downloadExcel, getDocument, listDocuments, uploadDocument } from "./api.js";
+import { deleteDocument, downloadExcel, getDocument, listDocuments, uploadDocument } from "./api.js";
 
 const jsonResponse = (payload, status = 200) =>
   new Response(JSON.stringify(payload), {
@@ -59,6 +59,20 @@ test("history and details use existing API routes", async (t) => {
     extracted_json: { invoice_number: "INV-7", total_amount: 125 },
   });
   assert.deepEqual(urls, ["/api/documents?limit=100", "/api/documents/42"]);
+});
+
+test("delete targets only the selected document and handles an empty response", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "/api/documents/42");
+    assert.equal(options.method, "DELETE");
+    assert.equal(options.headers["If-Match"], '"abc123"');
+    return new Response(null, { status: 204 });
+  };
+  await deleteDocument(42, "abc123");
+  globalThis.fetch = async () => jsonResponse({ detail: "Document not found." }, 404);
+  await assert.rejects(deleteDocument(42, "abc123"), { message: "Document not found." });
 });
 
 test("API detail errors are surfaced and Excel export returns a Blob", async (t) => {
