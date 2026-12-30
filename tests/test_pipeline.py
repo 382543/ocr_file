@@ -226,6 +226,41 @@ class PipelineEndToEndTests(unittest.TestCase):
             {"preprocess", "ocr", "classify", "extract_validate", "persist"} <= nodes
         )
 
+    def test_unreadable_images_do_not_create_placeholder_or_duplicate_records(self) -> None:
+        ocr = StubOCREngine({})
+        ctx = build_pipeline(self.settings, llm=HeuristicFallbackLLM(), ocr_engine=ocr)
+        self._contexts.append(ctx)
+        scans = {name: _make_sample_png([name]) for name in ("first.png", "second.png")}
+        for name, raw in scans.items():
+            result = ctx.orchestrator.process_file(file_bytes=raw, file_name=name)
+            self.assertEqual(result.status, DigitizationStatus.NEEDS_REVIEW)
+            self.assertIsNone(result.extraction)
+            saved = ctx.repository.get_document(result.document_id)
+            self.assertIn("OCR", saved["error_message"])
+            self.assertIsNone(saved["extracted_json"])
+            self.assertIsNone(saved["db_record_id"])
+        original_id = ctx.repository.list_documents()[0]["id"]
+        self.assertEqual(len(ctx.repository.list_documents()), 2)
+        self.assertEqual(ctx.repository.list_domain_records("general_document"), [])
+
+        # Re-uploading the same file after OCR is available repairs the history entry.
+        ocr.text_by_filename["second.png"] = "Project summary\nCompleted the monthly review"
+        retry = ctx.orchestrator.process_file(file_bytes=scans["second.png"], file_name="second.png")
+        self.assertEqual(retry.document_id, original_id)
+        self.assertEqual(retry.status, DigitizationStatus.COMPLETED)
+        self.assertEqual(retry.db_table, "extracted_records")
+        self.assertEqual(len(ctx.repository.list_documents()), 2)
+
+    def test_vision_can_still_extract_an_image_without_ocr_text(self) -> None:
+        llm = StubVisionLLM()
+        ctx = build_pipeline(self.settings, llm=llm, ocr_engine=StubOCREngine({}))
+        self._contexts.append(ctx)
+        result = ctx.orchestrator.process_file(
+            file_bytes=_make_sample_png(["Invoice"]), file_name="scan.png", forced_doc_type="invoice"
+        )
+        self.assertEqual(result.status, DigitizationStatus.COMPLETED)
+        self.assertEqual(llm.extract_calls, 1)
+
     def test_unmatched_classification_without_fallback_is_persisted_for_review(self) -> None:
         settings = self.settings.model_copy(update={"allow_general_fallback": False})
         text = "CITY DIAGNOSTICS LAB REPORT\nTest Date: 2026-12-05\n"

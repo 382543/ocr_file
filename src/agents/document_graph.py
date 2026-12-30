@@ -116,8 +116,26 @@ def build_document_graph(
         prepared = cast(PreparedDocument, _require(state, "prepared"))
         ocr_result = cast(OCRResult, _require(state, "ocr_result"))
         started = time.perf_counter()
-        workflows = registry.list_workflows()
         forced_doc_type = state.get("forced_doc_type")
+        audit = list(cast(list[AuditStep], _require(state, "audit_trail")))
+        # A text-only extractor would treat the image prompt as the document title.
+        if not ocr_result.full_text.strip() and not (
+            prepared.page_images_png and extractor.llm.supports_vision()
+        ):
+            message = (
+                "OCR found no readable text. Check the image quality and OCR setup, "
+                "then upload the file again."
+            )
+            audit.append(AuditStep(stage="classify", status="warning", detail=message))
+            return {
+                "classification": ClassificationResult(
+                    doc_type=forced_doc_type or "unknown", confidence=0.0, reasoning=message
+                ),
+                "workflow": None,
+                "review_error": message,
+                "audit_trail": audit,
+            }
+
         if forced_doc_type:
             classification = ClassificationResult(
                 doc_type=forced_doc_type,
@@ -126,10 +144,9 @@ def build_document_graph(
                 candidate_scores={forced_doc_type: 1.0},
             )
         else:
-            classification = classifier.classify(prepared, ocr_result, workflows)
+            classification = classifier.classify(prepared, ocr_result, registry.list_workflows())
 
         workflow = registry.get(classification.doc_type)
-        audit = list(cast(list[AuditStep], _require(state, "audit_trail")))
         review_error = None
         if workflow is None or classification.confidence < settings.min_classification_confidence:
             if settings.allow_general_fallback:
