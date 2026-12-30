@@ -6,8 +6,10 @@ import hashlib
 import io
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -15,11 +17,32 @@ import openpyxl
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
+from src.ocr.converters import convert_document_bytes
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
-TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".tsv", ".json", ".log"}
+_PLAIN_TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".tsv", ".json", ".log"}
+TEXT_EXTENSIONS = _PLAIN_TEXT_EXTENSIONS | {".html", ".htm", ".xml", ".epub"}
 OFFICE_EXTENSIONS = {".docx", ".xlsx", ".xlsm"}
-SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | TEXT_EXTENSIONS | OFFICE_EXTENSIONS | {".pdf"}
+_CONVERSIONS: dict[str, tuple[Literal["libreoffice", "calibre"], str]] = {
+    ".doc": ("libreoffice", ".pdf"),
+    ".ppt": ("libreoffice", ".pdf"),
+    ".pptx": ("libreoffice", ".pdf"),
+    ".odt": ("libreoffice", ".pdf"),
+    ".rtf": ("libreoffice", ".pdf"),
+    ".xls": ("libreoffice", ".xlsx"),
+    ".ods": ("libreoffice", ".xlsx"),
+    ".mobi": ("calibre", ".epub"),
+}
+CONVERTED_EXTENSIONS = set(_CONVERSIONS)
+SUPPORTED_EXTENSIONS = (
+    IMAGE_EXTENSIONS | TEXT_EXTENSIONS | OFFICE_EXTENSIONS | CONVERTED_EXTENSIONS | {".pdf"}
+)
+
+
+class InvalidDocumentError(ValueError):
+    """An uploaded document cannot be decoded or is unsupported."""
 
 
 @dataclass
@@ -67,6 +90,10 @@ def _enhance_image_bytes(raw_bytes: bytes) -> bytes:
 def _extract_pdf_content(raw_bytes: bytes) -> tuple[list[str], list[bytes], int]:
     """Extract embedded text and render all PDF pages for OCR."""
     reader = PdfReader(io.BytesIO(raw_bytes))
+    if reader.is_encrypted:
+        raise InvalidDocumentError("Cannot read an encrypted PDF. Upload an unlocked copy.")
+    if not reader.pages:
+        raise InvalidDocumentError("PDF contains no pages. Upload a PDF with at least one page.")
     texts = [(page.extract_text() or "").strip() for page in reader.pages]
     images: list[bytes] = []
     document = pdfium.PdfDocument(raw_bytes)
@@ -78,14 +105,12 @@ def _extract_pdf_content(raw_bytes: bytes) -> tuple[list[str], list[bytes], int]
             images.append(_enhance_image_bytes(image_buffer.getvalue()))
     finally:
         document.close()
-    return texts, images, max(1, len(reader.pages))
+    return texts, images, len(reader.pages)
 
 
 def _extract_docx_text(raw_bytes: bytes) -> str:
     """Extract paragraph text from a .docx archive using stdlib zipfile + XML."""
     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-        if "word/document.xml" not in zf.namelist():
-            return ""
         xml_bytes = zf.read("word/document.xml")
     root = ET.fromstring(xml_bytes)
     paragraphs: list[str] = []
@@ -114,6 +139,26 @@ def _extract_xlsx_text(raw_bytes: bytes) -> str:
     return "\n".join(lines)
 
 
+def _extract_text(raw_bytes: bytes, ext: str) -> str:
+    if ext in _PLAIN_TEXT_EXTENSIONS:
+        return raw_bytes.decode("utf-8", errors="replace").strip()
+
+    try:
+        from src.ocr.text_extractors import extract_epub_text, extract_html_text, extract_xml_text
+    except ImportError as exc:
+        raise ValueError(
+            f"Cannot read {ext} content. Install EbookLib and defusedxml in the app environment."
+        ) from exc
+
+    readers = {
+        ".html": extract_html_text,
+        ".htm": extract_html_text,
+        ".xml": extract_xml_text,
+        ".epub": extract_epub_text,
+    }
+    return readers[ext](raw_bytes)
+
+
 def prepare_document(
     file_path: str | Path | None = None,
     *,
@@ -133,61 +178,60 @@ def prepare_document(
     else:
         raise ValueError("Provide either file_path or both file_bytes and file_name.")
 
-    file_hash = hashlib.sha256(raw_bytes).hexdigest()
+    document = PreparedDocument(
+        file_name=resolved_name,
+        file_hash=hashlib.sha256(raw_bytes).hexdigest(),
+        extension=ext,
+        raw_bytes=raw_bytes,
+    )
 
-    if ext in IMAGE_EXTENSIONS:
-        png_bytes = _enhance_image_bytes(raw_bytes)
-        return PreparedDocument(
-            file_name=resolved_name,
-            file_hash=file_hash,
-            extension=ext,
-            raw_bytes=raw_bytes,
-            page_images_png=[png_bytes],
-            page_count=1,
+    content, content_ext = raw_bytes, ext
+    if ext in _CONVERSIONS:
+        converter, content_ext = _CONVERSIONS[ext]
+        content = convert_document_bytes(
+            raw_bytes, source_suffix=ext, output_suffix=content_ext, converter=converter
         )
 
-    if ext == ".pdf":
-        embedded_pages, images, page_count = _extract_pdf_content(raw_bytes)
-        return PreparedDocument(
-            file_name=resolved_name,
-            file_hash=file_hash,
-            extension=ext,
-            raw_bytes=raw_bytes,
-            page_images_png=images,
-            embedded_pdf_text="\n\n".join(text for text in embedded_pages if text).strip(),
-            embedded_pdf_pages=embedded_pages,
-            page_count=page_count,
-        )
+    if content_ext in TEXT_EXTENSIONS:
+        try:
+            document.plain_text = _extract_text(content, content_ext)
+        except ValueError as exc:
+            raise InvalidDocumentError(str(exc)) from exc
+        return document
 
-    if ext == ".docx":
-        return PreparedDocument(
-            file_name=resolved_name,
-            file_hash=file_hash,
-            extension=ext,
-            raw_bytes=raw_bytes,
-            plain_text=_extract_docx_text(raw_bytes),
-            page_count=1,
-        )
+    invalid_content = f"Invalid {ext[1:].upper()} content. Upload a valid, unprotected copy."
+    if content_ext in OFFICE_EXTENSIONS:
+        reader = _extract_docx_text if content_ext == ".docx" else _extract_xlsx_text
+        try:
+            document.plain_text = reader(content)
+        except (
+            zipfile.BadZipFile, zlib.error, OSError, LookupError, ValueError,
+            SyntaxError,  # Both ElementTree.ParseError and lxml XMLSyntaxError.
+            TypeError,  # openpyxl rejects missing manifest attributes.
+            RuntimeError,  # zipfile requires a password for encrypted entries.
+        ) as exc:
+            raise InvalidDocumentError(invalid_content) from exc
+        return document
 
-    if ext in {".xlsx", ".xlsm"}:
-        return PreparedDocument(
-            file_name=resolved_name,
-            file_hash=file_hash,
-            extension=ext,
-            raw_bytes=raw_bytes,
-            plain_text=_extract_xlsx_text(raw_bytes),
-            page_count=1,
-        )
+    try:
+        if content_ext in IMAGE_EXTENSIONS:
+            document.page_images_png = [_enhance_image_bytes(content)]
+        elif content_ext == ".pdf":
+            pages, images, count = _extract_pdf_content(content)
+            document.embedded_pdf_pages = pages
+            document.embedded_pdf_text = "\n\n".join(text for text in pages if text).strip()
+            document.page_images_png = images
+            document.page_count = count
+        else:
+            raise InvalidDocumentError(
+                f"Unsupported document extension '{ext}' for file '{resolved_name}'."
+            )
+    except InvalidDocumentError:
+        raise
+    except (
+        zlib.error, OSError, LookupError, ValueError, SyntaxError,
+        PyPdfError, pdfium.PdfiumError, Image.DecompressionBombError, cv2.error,
+    ) as exc:
+        raise InvalidDocumentError(invalid_content) from exc
 
-    if ext in TEXT_EXTENSIONS:
-        decoded = raw_bytes.decode("utf-8", errors="replace").strip()
-        return PreparedDocument(
-            file_name=resolved_name,
-            file_hash=file_hash,
-            extension=ext,
-            raw_bytes=raw_bytes,
-            plain_text=decoded,
-            page_count=1,
-        )
-
-    raise ValueError(f"Unsupported document extension '{ext}' for file '{resolved_name}'.")
+    return document
