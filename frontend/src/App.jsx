@@ -143,7 +143,7 @@ function App() {
             id="document"
             name="document"
             type="file"
-            accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.pdf,.docx,.xlsx,.xlsm,.txt,.md,.csv,.tsv,.json,.log"
+            accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.xlsm,.odt,.ods,.rtf,.txt,.md,.csv,.tsv,.json,.log,.html,.htm,.xml,.epub,.mobi"
             required
           />
           <button type="submit" disabled={uploading}>
@@ -189,6 +189,9 @@ function App() {
             Classification confidence:{" "}
             {selectedDocument.classification_confidence ?? "Not available"}
           </p>
+          {selectedDocument.error_message && (
+            <p className="notice error">{selectedDocument.error_message}</p>
+          )}
           <DataBlock
             label="Extracted fields"
             value={selectedDocument.extracted_json}

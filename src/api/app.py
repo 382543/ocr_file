@@ -16,6 +16,8 @@ from src.models import (
     StoredExcelFile,
     WorkflowDefinition,
 )
+from src.ocr.converters import DocumentConversionError
+from src.ocr.preprocess import InvalidDocumentError
 from src.runtime import PipelineContext, build_pipeline
 
 
@@ -72,11 +74,7 @@ def create_app(context: PipelineContext | None = None) -> FastAPI:
             target_table=req.target_table,
         )
 
-    @app.post("/documents/digitize", response_model=DigitizationResult)
-    async def digitize_document(
-        file: UploadFile = File(...),
-        doc_type: str | None = Form(default=None),
-    ) -> DigitizationResult:
+    async def process_upload(file: UploadFile, doc_type: str | None = None) -> DigitizationResult:
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
@@ -86,23 +84,19 @@ def create_app(context: PipelineContext | None = None) -> FastAPI:
                 file_name=file.filename or "document.bin",
                 forced_doc_type=doc_type or None,
             )
-        except ValueError as exc:
+        except (InvalidDocumentError, DocumentConversionError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/documents/digitize", response_model=DigitizationResult)
+    async def digitize_document(
+        file: UploadFile = File(...),
+        doc_type: str | None = Form(default=None),
+    ) -> DigitizationResult:
+        return await process_upload(file, doc_type)
 
     @app.post("/documents/batch", response_model=list[DigitizationResult])
     async def digitize_batch(files: list[UploadFile] = File(...)) -> list[DigitizationResult]:
-        results: list[DigitizationResult] = []
-        for f in files:
-            raw = await f.read()
-            if not raw:
-                continue
-            results.append(
-                ctx.orchestrator.process_file(
-                    file_bytes=raw,
-                    file_name=f.filename or "document.bin",
-                )
-            )
-        return results
+        return [await process_upload(file) for file in files]
 
     @app.get("/documents")
     def list_documents(

@@ -39,7 +39,7 @@ EXCEL_AI_HTML = """<!DOCTYPE html>
   <div class="wrap">
     <div class="card">
       <h2>1. Digitize Any File (OCR &rarr; Excel)</h2>
-      <label>Upload resume, rent bill, invoice, PDF, DOCX, or image</label>
+      <label for="docFile">Choose a document, image, spreadsheet, or e-book</label>
       <input type="file" id="docFile" />
       <button onclick="uploadDoc()">Extract &amp; Save to Excel + DB</button>
       <div class="status" id="docStatus"></div>
@@ -116,7 +116,12 @@ EXCEL_AI_HTML = """<!DOCTYPE html>
         document.getElementById('docStatus').textContent = data.detail || 'Error';
         return;
       }
-      document.getElementById('docStatus').textContent = `Saved as '${data.classification.doc_type}' (${data.status}). Exported to Excel.`;
+      const messages = [`Saved as '${data.classification.doc_type}' (${data.status}).`];
+      if (data.error_message) messages.push(data.error_message);
+      if (data.exported_files?.some(path => path.toLowerCase().endsWith('.xlsx'))) {
+        messages.push('Exported to Excel.');
+      }
+      document.getElementById('docStatus').textContent = messages.join(' ');
       await refreshFiles();
     }
 
