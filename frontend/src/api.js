@@ -54,3 +54,32 @@ export async function downloadExcel() {
   const response = await request("/export/excel");
   return response.blob();
 }
+
+export async function askAssistant(question, history) {
+  const response = await request("/assistant/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, history }),
+  });
+  return response.json();
+}
+
+export async function getAssistantStatus() {
+  const response = await request("/assistant/status");
+  return response.json();
+}
+
+export async function listAssistantWorkbooks() {
+  const response = await request("/excel-ai/files");
+  return response.json();
+}
+
+export async function uploadAssistantWorkbook(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await request("/excel-ai/upload", {
+    method: "POST",
+    body: form,
+  });
+  return response.json();
+}
