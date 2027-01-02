@@ -121,6 +121,7 @@ class AssistantToolsTests(unittest.TestCase):
         sheet.append(["Group", "Usage"])
         for value in range(1, 502):
             sheet.append(["odd" if value % 2 else "even", value])
+        sheet.append(["odd", None])
         buffer = io.BytesIO()
         workbook.save(buffer)
         workbook.close()
@@ -138,20 +139,25 @@ class AssistantToolsTests(unittest.TestCase):
         maximum = self.tools.analyze_workbook(
             stored.file_id, "Usage", "max", "Usage"
         )
+        count = self.tools.analyze_workbook(
+            stored.file_id, "Usage", "count", "Usage"
+        )
         grouped = self.tools.analyze_workbook(
             stored.file_id, "Usage", "sum", "Usage", group_by="Group"
         )
 
         self.assertEqual(total["value"], 125751.0)
-        self.assertEqual(total["analyzed_rows"], 501)
+        self.assertEqual(total["analyzed_rows"], 502)
+        self.assertEqual(count["value"], 501)
+        self.assertEqual(count["ignored_values"], 1)
         self.assertEqual(average["value"], 251.0)
         self.assertEqual(minimum["value"], 1.0)
         self.assertEqual(maximum["value"], 501.0)
         self.assertEqual(total["source"]["first_row"], 2)
-        self.assertEqual(total["source"]["last_row"], 502)
+        self.assertEqual(total["source"]["last_row"], 503)
         self.assertEqual(grouped["groups"]["odd"]["value"], 63001.0)
         self.assertEqual(grouped["groups"]["even"]["value"], 62750.0)
-        self.assertEqual(grouped["groups"]["odd"]["analyzed_rows"], 251)
+        self.assertEqual(grouped["groups"]["odd"]["analyzed_rows"], 252)
 
     def test_workbook_validates_sheet_column_file_and_operation(self) -> None:
         with self.assertRaisesRegex(AssistantToolError, "workbook"):

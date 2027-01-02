@@ -460,6 +460,8 @@ class AssistantTools:
         if operation == "count":
             if column is None or row.get(column) not in (None, ""):
                 stats["count"] += 1
+            else:
+                stats["ignored"] += 1
             return
         number = cls._numeric_value(row.get(column))
         if number is None:
@@ -476,7 +478,7 @@ class AssistantTools:
             return {
                 "value": stats["count"],
                 "counted_values": stats["count"],
-                "ignored_values": 0,
+                "ignored_values": stats["ignored"],
             }
         if not stats["numeric_count"]:
             raise AssistantToolError("No numeric values were found for this workbook operation.")

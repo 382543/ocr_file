@@ -6,7 +6,7 @@ import csv
 import hashlib
 import re
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,28 @@ def _inspect_workbook(path: Path) -> tuple[list[str], dict[str, int]]:
         return sheets, counts
     finally:
         wb.close()
+
+
+def _unique_headers(raw_headers: Iterable[Any]) -> list[str]:
+    normalized = [
+        str(value).strip() if value is not None and str(value).strip() else f"col_{index}"
+        for index, value in enumerate(raw_headers, start=1)
+    ]
+    totals: dict[str, int] = {}
+    for header in normalized:
+        totals[header] = totals.get(header, 0) + 1
+
+    used: set[str] = set()
+    headers: list[str] = []
+    for index, header in enumerate(normalized, start=1):
+        candidate = f"{header} (column {index})" if totals[header] > 1 else header
+        duplicate_number = 2
+        while candidate in used:
+            candidate = f"{header} (column {index}, duplicate {duplicate_number})"
+            duplicate_number += 1
+        headers.append(candidate)
+        used.add(candidate)
+    return headers
 
 
 class ExcelStore:
@@ -164,10 +186,7 @@ class ExcelStore:
                 raw_headers = next(reader, None)
                 if raw_headers is None:
                     return
-                headers = [
-                    value.strip() if value is not None and value.strip() else f"col_{index}"
-                    for index, value in enumerate(raw_headers, start=1)
-                ]
+                headers = _unique_headers(raw_headers)
                 for row_number, values in enumerate(reader, start=2):
                     row = {
                         headers[index]: values[index] if index < len(values) else None
@@ -185,12 +204,7 @@ class ExcelStore:
                 raw_headers = next(rows, None)
                 if raw_headers is None:
                     continue
-                headers = [
-                    str(value).strip()
-                    if value is not None and str(value).strip()
-                    else f"col_{index}"
-                    for index, value in enumerate(raw_headers, start=1)
-                ]
+                headers = _unique_headers(raw_headers)
                 for row_number, values in enumerate(rows, start=2):
                     row = {
                         headers[index]: values[index] if index < len(values) else None

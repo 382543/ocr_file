@@ -73,6 +73,27 @@ class AssistantExcelIteratorTests(unittest.TestCase):
         self.assertEqual([row[0] for row in rows], ["January", "February"])
         self.assertEqual([row[2]["Usage"] for row in rows], [12, 18])
 
+    def test_duplicate_headers_keep_each_column_value_for_csv_and_xlsx(self) -> None:
+        csv_file = self.store.save_upload(
+            b"Usage,Usage\n12,18\n",
+            "duplicate.csv",
+        )
+        csv_row = list(self.store.iter_sheet_rows(csv_file))[0][2]
+
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.append(["Usage", "Usage"])
+        sheet.append([12, 18])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        workbook.close()
+        xlsx_file = self.store.save_upload(buffer.getvalue(), "duplicate.xlsx")
+        xlsx_row = list(self.store.iter_sheet_rows(xlsx_file))[0][2]
+
+        expected = {"Usage (column 1)": 12, "Usage (column 2)": 18}
+        self.assertEqual(csv_row, {"Usage (column 1)": "12", "Usage (column 2)": "18"})
+        self.assertEqual(xlsx_row, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
