@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(default="http://localhost:11434")
     ollama_model: str = Field(default="qwen2.5vl:7b")
 
+    lm_studio_base_url: str = Field(default="http://127.0.0.1:1234/v1")
+    lm_studio_chat_model: str = Field(default="")
+    lm_studio_embedding_model: str = Field(default="")
+    assistant_index_path: Path = Field(default=Path("data/assistant_index.sqlite3"))
+
     max_extraction_retries: int = Field(default=2, ge=0, le=5)
     min_classification_confidence: float = Field(default=0.55, ge=0.0, le=1.0)
     min_extraction_confidence: float = Field(default=0.60, ge=0.0, le=1.0)
