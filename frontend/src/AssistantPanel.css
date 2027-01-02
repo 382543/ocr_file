@@ -1,0 +1,184 @@
+.assistant-panel {
+  border-color: #b7d8d2;
+}
+
+.assistant-heading {
+  align-items: flex-start;
+}
+
+.assistant-heading h2 {
+  margin-bottom: 0;
+}
+
+.assistant-status {
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.assistant-status.ready {
+  background: #ecfdf5;
+  color: #166534;
+}
+
+.assistant-status.not-ready {
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.workbook-form,
+.assistant-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.workbook-form label,
+.assistant-composer label {
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+
+.workbook-form input {
+  min-width: 0;
+}
+
+.workbook-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+
+.workbook-chip {
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.88rem;
+}
+
+.assistant-transcript {
+  display: grid;
+  gap: 12px;
+  max-height: 560px;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.chat-message {
+  max-width: 92%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #dbe3ec;
+}
+
+.chat-message.user {
+  justify-self: end;
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.chat-role {
+  margin-bottom: 6px;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.chat-content {
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-recommendations,
+.citation-list,
+.chat-metrics {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.chat-recommendations ul {
+  margin-bottom: 0;
+  padding-left: 20px;
+}
+
+.chat-metrics pre {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.citation-list {
+  display: grid;
+  gap: 8px;
+}
+
+.citation-card {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  font-size: 0.9rem;
+}
+
+.citation-card p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review-status {
+  color: #9a3412;
+  font-weight: 700;
+}
+
+.assistant-pending,
+.assistant-privacy {
+  color: #64748b;
+  font-size: 0.88rem;
+}
+
+.assistant-composer textarea {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font: inherit;
+  resize: vertical;
+}
+
+.assistant-composer button {
+  justify-self: end;
+}
+
+.assistant-privacy {
+  margin: 10px 0 0;
+}
+
+@media (max-width: 640px) {
+  .assistant-heading {
+    align-items: flex-start;
+  }
+
+  .workbook-form {
+    grid-template-columns: 1fr;
+  }
+
+  .chat-message {
+    max-width: 100%;
+  }
+}

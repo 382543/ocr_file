@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteDocument, downloadExcel, getDocument, listDocuments, uploadDocument } from "./api.js";
+import AssistantPanel from "./AssistantPanel.jsx";
 import "./App.css";
 
 function errorText(error) {
@@ -228,6 +229,8 @@ function App() {
           <DataBlock label="Processing audit" value={selectedDocument.audit_trail} />
         </section>
       )}
+
+      <AssistantPanel />
 
       <section className="panel" aria-labelledby="history-heading">
         <div className="section-heading">
