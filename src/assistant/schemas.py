@@ -40,3 +40,13 @@ class AssistantResponse(BaseModel):
     metrics: dict[str, Any] = Field(default_factory=dict)
     sources: list[AssistantSource] = Field(default_factory=list)
     provider: str = ""
+
+
+class AssistantStatus(BaseModel):
+    """Local LM Studio configuration and model availability."""
+
+    ready: bool
+    base_url: str
+    chat_model: str
+    embedding_model: str
+    message: str
