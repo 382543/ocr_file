@@ -164,6 +164,7 @@ test("chat history validates data, keeps full local history, and selects latest 
   writeChatHistory(history, storage);
   assert.deepEqual(readChatHistory(storage), history);
   assert.deepEqual(latestHistory(history, 2), history.slice(-2));
+  assert.deepEqual(latestHistory(history, 0), []);
   clearChatHistory(storage);
   assert.deepEqual(readChatHistory(storage), []);
   assert.throws(() => writeChatHistory([{ role: "system", content: "not allowed" }], storage));

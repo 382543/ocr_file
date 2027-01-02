@@ -15,7 +15,8 @@ function validateHistory(history) {
       (message) =>
         message &&
         (message.role === "user" || message.role === "assistant") &&
-        typeof message.content === "string",
+        typeof message.content === "string" &&
+        message.content.length > 0,
     )
   ) {
     throw new Error("Chat history must contain only user and assistant messages.");
@@ -62,5 +63,5 @@ export function latestHistory(history, limit = 12) {
   if (!Number.isInteger(limit) || limit < 0) {
     throw new Error("Chat history limit must be a non-negative integer.");
   }
-  return history.slice(-limit);
+  return limit === 0 ? [] : history.slice(-limit);
 }

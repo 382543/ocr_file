@@ -133,6 +133,9 @@ class AssistantGraphTests(unittest.TestCase):
         self.assertEqual(response.metrics["call-1"]["value"], 25.0)
         self.assertEqual(corpus.questions, ["Which skills are listed?"])
         self.assertEqual(tools.calls[0][0], "query_records")
+        context_payload = json.loads(client.calls[1][-1]["content"].split("\n", 1)[1])
+        self.assertEqual(context_payload["sources"][0]["id"], "S1")
+        self.assertIn("Candidate skills include Python and SQL.", context_payload["sources"][0]["excerpt"])
 
     def test_empty_semantic_search_still_allows_sql_evidence(self) -> None:
         tools = FakeTools(
