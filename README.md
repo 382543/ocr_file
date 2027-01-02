@@ -161,6 +161,44 @@ The frontend does not execute SQL or write to the database directly.
 The embedded `/excel-ai` page remains available separately; its Q&A currently
 reads workbook data rather than querying SQLAlchemy records.
 
+### Cross-source assistant (LM Studio)
+
+The document workspace also includes a grounded assistant that can retrieve
+stored OCR text and extracted fields, query allowlisted structured records with
+read-only ORM queries, and search or calculate over uploaded Excel/CSV files.
+Workbook calculations and grouped comparisons traverse every non-empty row,
+not the capped sample used by the existing Excel Q&A. Responses show source
+locators (document ID and text offsets, workbook/sheet/original row, or SQL
+table and record/filter details); the OCR database does not retain page spans,
+so page numbers are not claimed. If the current turn has no valid cited
+evidence, the assistant abstains rather than presenting an unsupported answer.
+Extracted fields from `needs_review` documents remain labeled as unapproved.
+
+Run LM Studio's local OpenAI-compatible server and load a tool-capable chat
+model plus an embedding model. Set the following values in the ignored `.env`
+file (use the exact model IDs shown by LM Studio):
+
+```dotenv
+LM_STUDIO_BASE_URL=http://127.0.0.1:1234/v1
+LM_STUDIO_CHAT_MODEL=your-tool-capable-chat-model-id
+LM_STUDIO_EMBEDDING_MODEL=your-embedding-model-id
+```
+
+Restart FastAPI and check `http://127.0.0.1:8000/assistant/status`; both models
+must be loaded for chat. The assistant does not fall back to a cloud model or a
+heuristic when LM Studio is unavailable. The local vector cache is
+`data/assistant_index.sqlite3`, is rebuildable, and refreshes changed/deleted
+document and workbook sources when questions are asked. Existing OCR/digitization
+provider settings are independent of this assistant; if those providers are
+cloud-based, their existing extraction workflow may send document data to that
+provider.
+
+Assistant conversation history is stored in the browser's `localStorage`; only
+the latest 12 messages are sent with each question. The backend does not persist
+chat history, and the current application has a shared-data model: authenticated
+user-specific document isolation is not provided. Uploaded and digitized records
+remain in the application's existing shared storage.
+
 Start the backend from the project root in one Windows terminal using the
 Python installation with RapidOCR.
 
@@ -194,6 +232,8 @@ frontend, run `npm test` and `npm run build` from `frontend/`.
 - `GET /excel-ai` — Web UI to upload documents/Excel files and chat with the Excel Feedback AI
 - `GET /excel-ai/files` / `POST /excel-ai/upload` — List or store Excel/CSV files for Q&A
 - `POST /excel-ai/ask` — Ask any question (career path, bill feedback, insights) against a stored workbook
+- `GET /assistant/status` — Check LM Studio model configuration and availability
+- `POST /assistant/chat` — Ask a grounded question across stored documents, SQL records, and workbooks
 
 ## Running Tests
 

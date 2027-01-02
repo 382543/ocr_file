@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from sqlalchemy import Engine
 
 from src.agents.orchestrator import DigitizationOrchestrator
+from src.assistant.client import LMStudioClient
+from src.assistant.corpus import AssistantCorpus
+from src.assistant.graph import build_assistant_graph
+from src.assistant.index import LocalVectorIndex
+from src.assistant.service import AssistantService
+from src.assistant.tools import AssistantTools
 from src.config import Settings, get_settings
 from src.db.repository import DigitizationRepository
 from src.db.session import create_db_engine, create_session_factory, init_db
@@ -38,9 +44,11 @@ class PipelineContext:
     file_exporter: FileExporter
     excel_store: ExcelStore
     excel_ai: ExcelFeedbackAgent
+    assistant: AssistantService
 
     def close(self) -> None:
-        """Dispose underlying SQLAlchemy connection pool."""
+        """Close assistant resources and dispose the SQLAlchemy pool."""
+        self.assistant.close()
         self.engine.dispose()
 
 
@@ -49,6 +57,7 @@ def build_pipeline(
     *,
     llm: BaseVisionLLM | None = None,
     ocr_engine: BaseOCREngine | None = None,
+    assistant_client: LMStudioClient | None = None,
 ) -> PipelineContext:
     """Instantiate and wire all pipeline components."""
     cfg = settings or get_settings()
@@ -64,6 +73,22 @@ def build_pipeline(
     file_exporter = FileExporter(cfg.files_export_dir)
     excel_store = ExcelStore(cfg.excel_store_dir, default_workbook=cfg.excel_export_path)
     excel_ai = ExcelFeedbackAgent(resolved_llm, excel_store)
+    resolved_assistant_client = assistant_client or LMStudioClient(
+        cfg.lm_studio_base_url,
+        cfg.lm_studio_chat_model,
+        cfg.lm_studio_embedding_model,
+    )
+    assistant_corpus = AssistantCorpus(
+        repository,
+        excel_store,
+        LocalVectorIndex(cfg.assistant_index_path),
+        resolved_assistant_client,
+    )
+    assistant_tools = AssistantTools(repository, excel_store, assistant_corpus)
+    assistant = AssistantService(
+        resolved_assistant_client,
+        build_assistant_graph(resolved_assistant_client, assistant_corpus, assistant_tools),
+    )
     orchestrator = DigitizationOrchestrator(
         settings=cfg,
         registry=registry,
@@ -88,4 +113,5 @@ def build_pipeline(
         file_exporter=file_exporter,
         excel_store=excel_store,
         excel_ai=excel_ai,
+        assistant=assistant,
     )

@@ -11,6 +11,17 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from src.api.ui import EXCEL_AI_HTML
+from src.assistant.client import (
+    LMStudioConfigurationError,
+    LMStudioRequestError,
+    LMStudioResponseError,
+)
+from src.assistant.graph import AssistantGraphError
+from src.assistant.schemas import (
+    AssistantChatRequest,
+    AssistantResponse,
+    AssistantStatus,
+)
 from src.exporters.document_cleanup import remove_document_exports
 from src.models import (
     DigitizationResult,
@@ -175,6 +186,19 @@ def create_app(context: PipelineContext | None = None) -> FastAPI:
     @app.get("/excel-ai", response_class=HTMLResponse)
     def excel_ai_ui() -> HTMLResponse:
         return HTMLResponse(content=EXCEL_AI_HTML)
+
+    @app.post("/assistant/chat", response_model=AssistantResponse)
+    def chat_with_assistant(req: AssistantChatRequest) -> AssistantResponse:
+        try:
+            return ctx.assistant.ask(req.question, req.history[-12:])
+        except (LMStudioConfigurationError, LMStudioRequestError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except (LMStudioResponseError, AssistantGraphError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/assistant/status", response_model=AssistantStatus)
+    def assistant_status() -> AssistantStatus:
+        return ctx.assistant.status()
 
     @app.get("/excel-ai/files", response_model=list[StoredExcelFile])
     def list_excel_files() -> list[StoredExcelFile]:

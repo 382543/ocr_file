@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { deleteDocument, downloadExcel, getDocument, listDocuments, uploadDocument } from "./api.js";
+import {
+  askAssistant,
+  deleteDocument,
+  downloadExcel,
+  getAssistantStatus,
+  getDocument,
+  listAssistantWorkbooks,
+  listDocuments,
+  uploadAssistantWorkbook,
+  uploadDocument,
+} from "./api.js";
+import {
+  clearChatHistory,
+  latestHistory,
+  readChatHistory,
+  writeChatHistory,
+} from "./chatHistory.js";
 
 const jsonResponse = (payload, status = 200) =>
   new Response(JSON.stringify(payload), {
@@ -99,4 +115,74 @@ test("API detail errors are surfaced and Excel export returns a Blob", async (t)
   const workbook = await downloadExcel();
   assert.ok(workbook instanceof Blob);
   assert.equal(await workbook.text(), "workbook");
+});
+
+test("assistant and workbook API helpers use the existing FastAPI routes", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const requests = [];
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url, options });
+    return jsonResponse({ ready: true, answer: "Grounded." });
+  };
+  const history = [{ role: "user", content: "Earlier question" }];
+  await askAssistant("Current question", history);
+  await getAssistantStatus();
+  await listAssistantWorkbooks();
+  await uploadAssistantWorkbook(new File(["csv"], "usage.csv"));
+
+  assert.deepEqual(
+    requests.map(({ url }) => url),
+    [
+      "/api/assistant/chat",
+      "/api/assistant/status",
+      "/api/excel-ai/files",
+      "/api/excel-ai/upload",
+    ],
+  );
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    question: "Current question",
+    history,
+  });
+  assert.equal(requests[3].options.body.get("file").name, "usage.csv");
+});
+
+test("chat history validates data, keeps full local history, and selects latest turns", () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  const history = [
+    { role: "user", content: "First" },
+    { role: "assistant", content: "Second" },
+    { role: "user", content: "Third" },
+  ];
+  writeChatHistory(history, storage);
+  assert.deepEqual(readChatHistory(storage), history);
+  assert.deepEqual(latestHistory(history, 2), history.slice(-2));
+  assert.deepEqual(latestHistory(history, 0), []);
+  clearChatHistory(storage);
+  assert.deepEqual(readChatHistory(storage), []);
+  assert.throws(() => writeChatHistory([{ role: "system", content: "not allowed" }], storage));
+});
+
+test("chat history surfaces malformed JSON and storage failures", () => {
+  const malformedStorage = {
+    getItem: () => "{",
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  assert.throws(() => readChatHistory(malformedStorage), /invalid JSON/i);
+  assert.throws(
+    () => readChatHistory({ getItem: () => { throw new Error("blocked"); } }),
+    /read/i,
+  );
+  assert.throws(
+    () => writeChatHistory([], { setItem: () => { throw new Error("blocked"); } }),
+    /write/i,
+  );
 });
