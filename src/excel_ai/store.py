@@ -6,6 +6,7 @@ import csv
 import hashlib
 import re
 import shutil
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,54 @@ class ExcelStore:
         finally:
             wb.close()
         return result
+
+    def iter_sheet_rows(
+        self, stored: StoredExcelFile
+    ) -> Iterator[tuple[str, int, dict[str, Any]]]:
+        """Yield every non-empty worksheet row with its original row number."""
+        path = Path(stored.path)
+        if path.suffix.lower() == ".csv":
+            with path.open("r", encoding="utf-8", errors="replace", newline="") as stream:
+                reader = csv.reader(stream)
+                raw_headers = next(reader, None)
+                if raw_headers is None:
+                    return
+                headers = [
+                    value.strip() if value is not None and value.strip() else f"col_{index}"
+                    for index, value in enumerate(raw_headers, start=1)
+                ]
+                for row_number, values in enumerate(reader, start=2):
+                    row = {
+                        headers[index]: values[index] if index < len(values) else None
+                        for index in range(len(headers))
+                    }
+                    if any(value not in (None, "") for value in row.values()):
+                        yield "Sheet1", row_number, row
+            return
+
+        workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            for sheet_name in workbook.sheetnames:
+                worksheet = workbook[sheet_name]
+                rows = worksheet.iter_rows(values_only=True)
+                raw_headers = next(rows, None)
+                if raw_headers is None:
+                    continue
+                headers = [
+                    str(value).strip()
+                    if value is not None and str(value).strip()
+                    else f"col_{index}"
+                    for index, value in enumerate(raw_headers, start=1)
+                ]
+                for row_number, values in enumerate(rows, start=2):
+                    row = {
+                        headers[index]: values[index] if index < len(values) else None
+                        for index in range(len(headers))
+                    }
+                    if any(value not in (None, "") for value in row.values()):
+                        yield sheet_name, row_number, row
+        finally:
+            workbook.close()
 
     @staticmethod
     def _to_metadata(path: Path, *, is_default: bool) -> StoredExcelFile:
